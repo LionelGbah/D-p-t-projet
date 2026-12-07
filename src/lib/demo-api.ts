@@ -12,8 +12,10 @@ import type {
   PurchaseSummary, ReceptionLine, Supplier, SupplierWithStats, Employee, InviteEmployeeInput, Role,
   AccountTransaction, AccountTxKind, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
+  DeviceEvent, DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, ServiceTicketEvent, TicketStatus, UpdateServiceTicketInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
+import { money } from './format'
 
 // ---------------------------------------------------------------------------
 // Modèle stocké
@@ -33,6 +35,10 @@ interface DOtherIncome { id: string; reference: string; label: string; amount: n
 interface DFollowup { id: string; customerId: string; kind: FollowupKind; channel: FollowupChannel; offer: string | null; message: string | null; createdAt: string; createdBy: string }
 interface DWarrantyRule { categorySlug: string | null; condition: Condition | null; months: number; type: string; conditions: string }
 
+interface DTicket extends Omit<ServiceTicket, 'imei' | 'serialNumber' | 'deviceName' | 'saleReference' | 'warrantyNumber' | 'warrantyExpiresAt' | 'assignedToName' | 'createdByName'> {
+  deviceDescription: string | null; warrantyId: string | null; createdBy: string; serialPrevStatus: SerialStatus | null
+  events: (Omit<ServiceTicketEvent, 'createdByName'> & { createdBy: string })[]
+}
 interface DPurchaseItem { id: string; variantId: string; qtyOrdered: number; qtyReceived: number; unitCost: number; landedUnitCost: number | null }
 interface DPurchase { id: string; reference: string; supplierId: string; status: PurchaseStatus; orderedAt: string; expectedAt: string | null; supplierInvoiceRef: string | null; shippingFees: number; otherFees: number; notes: string | null; amountPaid: number; items: DPurchaseItem[]; createdAt: string }
 
@@ -48,6 +54,7 @@ interface DemoDb {
   expenseCategories: ExpenseCategory[]
   otherIncomes: DOtherIncome[]
   followups: DFollowup[]
+  tickets: DTicket[]
   proformas: (Omit<Proforma, 'expiresAt' | 'createdByName'> & { createdBy: string })[]
   crm: CrmSettings
   accountTx: DAccountTx[]
@@ -81,6 +88,7 @@ export class DemoApi implements Api {
     const raw = localStorage.getItem(STORAGE_KEY)
     this.db = raw ? (JSON.parse(raw) as DemoDb) : seed()
     this.db.proformas ??= []
+    if (!this.db.tickets) { this.db.tickets = []; seedService(this) }
     this.save()
   }
 
@@ -1006,6 +1014,171 @@ export class DemoApi implements Api {
     return delay(out)
   }
 
+
+  // -- Phase 4 : SAV et historique des appareils ------------------------------
+  private userName(id: string | null | undefined) {
+    return id ? this.db.employees.find((e) => e.profileId === id)?.fullName ?? null : null
+  }
+  private activeWarranty(serialId: string) {
+    const today = localDay(new Date())
+    return this.db.warranties.filter((w) => w.serialId === serialId && (w.status === 'active' || w.status === 'claimed') && w.expiresAt.slice(0, 10) >= today)
+      .sort((a, b) => b.expiresAt.localeCompare(a.expiresAt))[0] ?? null
+  }
+  private toTicket(t: DTicket): ServiceTicket {
+    const serial = t.serialNumberId ? this.db.serials.find((x) => x.id === t.serialNumberId) : null
+    const v = serial ? this.db.variants.find((x) => x.id === serial.variantId) : null
+    const p = v ? this.db.products.find((x) => x.id === v.productId) : null
+    const w = t.warrantyId ? this.db.warranties.find((x) => x.id === t.warrantyId) : null
+    const sale = serial ? this.db.sales.find((x) => x.status === 'confirmed' && x.items.some((i) => i.serialId === serial.id)) : null
+    const { events: _e, deviceDescription, warrantyId: _w, createdBy, serialPrevStatus: _s, ...rest } = t // eslint-disable-line @typescript-eslint/no-unused-vars
+    return { ...rest, cost: this.can('finance.view') || this.can('service.manage') ? t.cost : null,
+      imei: serial?.imei1 ?? null, serialNumber: serial?.serialNumber ?? null,
+      deviceName: deviceDescription ?? [p?.name, v?.storage, v?.color].filter(Boolean).join(' '),
+      saleReference: sale?.reference ?? null, warrantyNumber: w?.number ?? null, warrantyExpiresAt: w?.expiresAt ?? null,
+      assignedToName: null, createdByName: this.userName(createdBy) }
+  }
+
+  async listServiceTickets(): Promise<ServiceTicket[]> {
+    this.require('service.view')
+    return delay(this.db.tickets.map((t) => this.toTicket(t)).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)))
+  }
+
+  async getServiceTicket(id: string): Promise<ServiceTicketDetail> {
+    this.require('service.view')
+    const t = this.db.tickets.find((x) => x.id === id)
+    if (!t) throw new BusinessError('Dossier SAV introuvable')
+    return delay({ ...this.toTicket(t), events: t.events.map(({ createdBy, ...e }) => ({ ...e, createdByName: this.userName(createdBy) })) })
+  }
+
+  async createServiceTicket(i: NewServiceTicketInput, at?: string, asUser?: string) {
+    if (!asUser) this.require('service.manage')
+    const when = at ?? new Date().toISOString(); const by = asUser ?? this.session!.userId
+    if (!i.issue.trim()) throw new BusinessError('Décrivez la panne ou le motif du dépôt')
+    if ((i.estimate ?? 0) < 0) throw new BusinessError('Devis invalide')
+    let customerId = i.customerId ?? null
+    let warranty: DWarranty | null = null
+    const serial = i.serialNumberId ? this.db.serials.find((x) => x.id === i.serialNumberId) : null
+    if (i.serialNumberId) {
+      if (!serial) throw new BusinessError('Appareil introuvable')
+      if (serial.status === 'in_service') throw new BusinessError('Cet appareil a déjà un dossier SAV en cours')
+      if (serial.status !== 'sold') throw new BusinessError("Cet appareil n'a pas été vendu à un client : il relève du stock, pas du SAV")
+      warranty = this.activeWarranty(serial.id)
+      customerId ??= this.db.sales.find((x) => x.status === 'confirmed' && x.items.some((it) => it.serialId === serial.id))?.customerId ?? null
+    } else if (!i.deviceDescription?.trim()) {
+      throw new BusinessError("Indiquez l'IMEI d'un appareil vendu par la boutique ou décrivez l'appareil")
+    }
+    const c = this.customerName(customerId)
+    const contactName = i.contactName?.trim() || c.name
+    const contactPhone = i.contactPhone?.trim() || c.phone
+    if (!contactName || !contactPhone) throw new BusinessError('Nom et téléphone du déposant obligatoires')
+    const reference = this.nextRef('SAV')
+    const id = uid()
+    this.db.tickets.push({ id, reference, ticketType: i.ticketType, status: 'received', customerId, serialNumberId: serial?.id ?? null,
+      deviceDescription: serial ? null : i.deviceDescription!.trim(), issue: i.issue.trim(), accessories: i.accessories?.trim() || null,
+      deviceCondition: i.deviceCondition?.trim() || null, diagnosis: null, workDone: null, underWarranty: !!warranty, warrantyId: warranty?.id ?? null,
+      warrantyNote: null, estimate: warranty ? 0 : Math.round(i.estimate ?? 0), cost: 0, priceCharged: 0, amountPaid: 0, paymentMethod: null,
+      contactName, contactPhone, receivedAt: when, returnedAt: null, updatedAt: when, createdBy: by, serialPrevStatus: serial?.status ?? null,
+      events: [{ status: 'received', createdAt: when, createdBy: by,
+        note: warranty ? `Sous garantie ${warranty.number} (jusqu'au ${new Date(warranty.expiresAt).toLocaleDateString('fr-FR')})` : 'Hors garantie' }] })
+    if (serial) serial.status = 'in_service'
+    if (!at) this.save()
+    return delay({ ticketId: id, reference, underWarranty: !!warranty })
+  }
+
+  async updateServiceTicket(id: string, i: UpdateServiceTicketInput, at?: string, asUser?: string) {
+    if (!asUser) this.require('service.manage')
+    const when = at ?? new Date().toISOString(); const by = asUser ?? this.session!.userId
+    const t = this.db.tickets.find((x) => x.id === id)
+    if (!t) throw new BusinessError('Dossier SAV introuvable')
+    if (t.status === 'returned' || t.status === 'closed') throw new BusinessError("Dossier clos : l'appareil a été restitué")
+    const note = i.note?.trim() || null
+    if (i.status && i.status !== t.status) {
+      const allowed: Partial<Record<TicketStatus, TicketStatus[]>> = {
+        received: ['diagnosing', 'rejected'], diagnosing: ['waiting_parts', 'in_repair', 'ready', 'rejected'],
+        waiting_parts: ['in_repair', 'rejected'], in_repair: ['waiting_parts', 'ready'], ready: ['in_repair'], rejected: ['diagnosing'],
+      }
+      if (i.status === 'returned') throw new BusinessError("Utilisez « Restituer l'appareil » pour clore le dossier")
+      if (!allowed[t.status]?.includes(i.status)) throw new BusinessError(`Étape impossible : « ${t.status} » → « ${i.status} »`)
+      if (i.status === 'rejected' && !note) throw new BusinessError('Motif obligatoire pour refuser la prise en charge')
+    }
+    const uw = i.underWarranty ?? t.underWarranty
+    let warrantyId = t.warrantyId
+    if (uw !== t.underWarranty) {
+      if (!i.warrantyNote?.trim()) throw new BusinessError('Motif obligatoire pour modifier la prise en charge sous garantie')
+      if (uw) {
+        const w = t.serialNumberId ? this.activeWarranty(t.serialNumberId) : null
+        if (!w && !asUser && !this.can('sales.discount.override')) {
+          throw new BusinessError('Garantie expirée ou inexistante : seul le directeur peut accorder une prise en charge gratuite')
+        }
+        warrantyId = w?.id ?? warrantyId
+      }
+    }
+    if (uw && (i.priceCharged ?? 0) > 0) throw new BusinessError('Intervention sous garantie : aucun montant ne peut être facturé au client')
+    const price = uw ? 0 : Math.round(i.priceCharged ?? t.priceCharged)
+    if (price < 0 || (i.cost ?? 0) < 0) throw new BusinessError('Montant invalide')
+    const parts = [
+      uw !== t.underWarranty ? `${uw ? 'Prise en charge sous garantie : ' : 'Hors garantie : '}${i.warrantyNote!.trim()}` : null,
+      price !== t.priceCharged ? `Montant à facturer : ${money(price)}` : null, note,
+    ].filter(Boolean)
+    Object.assign(t, {
+      status: i.status ?? t.status, diagnosis: i.diagnosis?.trim() || t.diagnosis, workDone: i.workDone?.trim() || t.workDone,
+      cost: i.cost ?? t.cost, priceCharged: price, underWarranty: uw, warrantyId, warrantyNote: i.warrantyNote?.trim() || t.warrantyNote, updatedAt: when,
+    })
+    t.events.push({ status: t.status, note: parts.join(' — ') || null, createdAt: when, createdBy: by })
+    if (!at) this.save()
+    await delay(null)
+  }
+
+  async deliverServiceTicket(id: string, pay: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string, at?: string, asUser?: string) {
+    if (!asUser) this.require('service.manage')
+    const when = at ?? new Date().toISOString(); const by = asUser ?? this.session!.userId
+    const t = this.db.tickets.find((x) => x.id === id)
+    if (!t) throw new BusinessError('Dossier SAV introuvable')
+    if (t.status !== 'ready' && t.status !== 'rejected') {
+      throw new BusinessError("L'appareil ne peut être restitué que lorsqu'il est prêt (ou si la prise en charge est refusée)")
+    }
+    if ((pay?.amount ?? 0) !== t.priceCharged) throw new BusinessError(`Montant à encaisser : ${money(t.priceCharged)} (aucun crédit sur le SAV)`)
+    let incomeReference: string | null = null
+    if (t.priceCharged > 0) {
+      if (!asUser) this.require('payments.collect')
+      if (!pay?.method || !pay.accountId) throw new BusinessError('Choisissez le moyen de paiement et le compte')
+      incomeReference = this.nextRef('REV')
+      const label = `SAV ${t.reference} — ${this.toTicket(t).deviceName || 'réparation'}`
+      this.addTx(pay.accountId, 'other_income', t.priceCharged, when, label, incomeReference)
+      this.db.otherIncomes.push({ id: uid(), reference: incomeReference, label, amount: t.priceCharged, receivedAt: when, accountId: pay.accountId })
+    }
+    Object.assign(t, { status: 'returned', returnedAt: when, updatedAt: when, amountPaid: t.priceCharged, paymentMethod: t.priceCharged > 0 ? pay!.method : null })
+    const serial = t.serialNumberId ? this.db.serials.find((x) => x.id === t.serialNumberId) : null
+    if (serial?.status === 'in_service') serial.status = t.serialPrevStatus ?? 'sold'
+    t.events.push({ status: 'returned', createdAt: when, createdBy: by,
+      note: ['Appareil restitué au client', incomeReference && `Encaissé ${money(t.priceCharged)} (${incomeReference})`, note?.trim()].filter(Boolean).join(' — ') })
+    if (!at) this.save()
+    return delay({ incomeReference })
+  }
+
+  async deviceHistory(serialNumberId: string): Promise<DeviceHistory> {
+    this.require('warranties.view')
+    const s = this.db.serials.find((x) => x.id === serialNumberId)
+    if (!s) throw new BusinessError('Appareil introuvable')
+    const v = this.db.variants.find((x) => x.id === s.variantId)!
+    const p = this.db.products.find((x) => x.id === v.productId)!
+    const events: DeviceEvent[] = [
+      ...this.db.movements.filter((m) => m.serialId === s.id).map((m) => {
+        const sale = m.type === 'sale_out' || m.type === 'sale_cancel_in' ? this.db.sales.find((x) => x.reference === m.reference) : null
+        return { at: m.occurredAt, kind: 'stock' as const, type: m.type, reference: m.reference, detail: m.reason,
+          customerName: sale ? this.customerName(sale.customerId).name : null, by: this.userName(m.userId) }
+      }),
+      ...this.db.warranties.filter((w) => w.serialId === s.id).map((w) => ({ at: this.db.sales.find((x) => x.id === w.saleId)?.soldAt ?? w.startsAt,
+        kind: 'warranty' as const, type: w.status, reference: w.number,
+        detail: `Garantie jusqu'au ${new Date(w.expiresAt).toLocaleDateString('fr-FR')}${w.status === 'void' ? ' — Vente annulée' : ''}` })),
+      ...(this.can('service.view') ? this.db.tickets.filter((t) => t.serialNumberId === s.id).flatMap((t) => t.events.map((e) => ({
+        at: e.createdAt, kind: 'service' as const, type: e.status, reference: t.reference, detail: e.note, ticketId: t.id, by: this.userName(e.createdBy) }))) : []),
+    ].sort((a, b) => a.at.localeCompare(b.at))
+    return delay({ serialNumberId: s.id, imei1: s.imei1, imei2: s.imei2, serialNumber: s.serialNumber, status: s.status, condition: s.condition,
+      receivedAt: s.receivedAt, productName: p.name, storage: v.storage, color: v.color,
+      supplierName: s.supplierId ? this.db.suppliers.find((x) => x.id === s.supplierId)?.name ?? null : null, events })
+  }
+
   /** Utilisé par le jeu de données initial */
   seedHistory(floor: Map<string, number> = new Map()) {
     const avail = (vid: string) => this.db.serials.filter((s) => s.variantId === vid && s.status === 'available').length
@@ -1113,7 +1286,7 @@ function seed(): DemoDb {
     ],
     expenseCategories: ([['Loyer', false], ['Salaires', false], ['Transport', false], ['Électricité', false], ['Internet', false], ['Publicité', false],
       ['Approvisionnement', true], ['Frais bancaires', false], ['Autres charges', false]] as const).map(([name, isCogs]) => ({ id: uid(), name, isCogs })),
-    otherIncomes: [], followups: [], proformas: [], crm: { ...DEFAULT_CRM },
+    otherIncomes: [], followups: [], proformas: [], tickets: [], crm: { ...DEFAULT_CRM },
     accountTx: [],
     warrantyRules: [
       { categorySlug: 'iphone', condition: 'new', months: 6, type: 'manufacturer+shop', conditions: "Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d'achat." },
@@ -1212,6 +1385,7 @@ function seed(): DemoDb {
     payments: [{ method: 'cash', accountId: db.accounts[0].id, amount: 395000 }] }, old.toISOString(), 'demo-sales_lead')
   api.seedHistory(floor)
   api.seedPurchasing()
+  seedService(api)
   // Deux pro forma récentes (entreprise et particulier)
   const pick = (prefix: string) => db.variants.find((v) => v.sku.startsWith(prefix))
   const pfA = [pick('IPHONE15PR-256'), pick('CHARGEURUS')].filter(Boolean) as DVariant[]
@@ -1236,4 +1410,45 @@ function seed(): DemoDb {
     if (at < new Date()) void api.logFollowup(s.customerId!, 'debt', 'whatsapp', null, 'Rappel du solde restant', at.toISOString(), 'demo-accountant')
   }
   return db
+}
+
+/** Dossiers SAV de démonstration : un par étape du circuit. */
+function seedService(api: DemoApi) {
+  const db = (api as unknown as { db: DemoDb }).db
+  const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
+  const sold = db.serials.filter((s) => s.status === 'sold')
+    .map((s) => ({ s, sale: db.sales.find((x) => x.status === 'confirmed' && x.customerId && x.items.some((i) => i.serialId === s.id)) }))
+    .filter((x) => x.sale).sort((a, b) => b.sale!.soldAt.localeCompare(a.sale!.soldAt))
+  if (sold.length < 4) return
+  const wave = db.accounts.find((a) => a.accountType === 'wave')!.id
+  const lead = 'demo-sales_lead', admin = 'demo-admin'
+  // Les écritures de la démo sont faites immédiatement (seule la réponse est différée) : on enchaîne sans attendre.
+  const run = (p: Promise<unknown>) => { p.catch(() => { /* jeu de démonstration : étape ignorée */ }) }
+  const mk = (i: NewServiceTicketInput, h: number) => { run(api.createServiceTicket(i, hours(h), lead)); return { ticketId: db.tickets[db.tickets.length - 1].id } }
+  {
+    // 1. Restitué sous garantie
+    const a = mk({ ticketType: 'repair', serialNumberId: sold[0].s.id, issue: 'Ne charge plus', accessories: 'Câble USB-C', deviceCondition: 'Bon état' }, 120)
+    run(api.updateServiceTicket(a.ticketId, { status: 'diagnosing', diagnosis: 'Connecteur de charge oxydé légèrement, couvert' }, hours(118), lead))
+    run(api.updateServiceTicket(a.ticketId, { status: 'in_repair', cost: 6000 }, hours(100), lead))
+    run(api.updateServiceTicket(a.ticketId, { status: 'ready', workDone: 'Connecteur de charge remplacé' }, hours(80), lead))
+    run(api.deliverServiceTicket(a.ticketId, null, undefined, hours(72), lead))
+    // 2. Hors garantie (casse), restitué et encaissé
+    const b = mk({ ticketType: 'repair', serialNumberId: sold[1].s.id, issue: 'Écran fissuré après une chute', accessories: 'Aucun', deviceCondition: 'Écran brisé, coque rayée' }, 96)
+    run(api.updateServiceTicket(b.ticketId, { status: 'diagnosing', underWarranty: false, warrantyNote: 'Casse (chute) exclue de la garantie', priceCharged: 85000, diagnosis: 'Dalle et vitre à remplacer' }, hours(94), lead))
+    run(api.updateServiceTicket(b.ticketId, { status: 'in_repair', cost: 52000 }, hours(70), lead))
+    run(api.updateServiceTicket(b.ticketId, { status: 'ready', workDone: 'Écran d\'origine remplacé, test tactile OK' }, hours(30), lead))
+    run(api.deliverServiceTicket(b.ticketId, { method: 'wave', accountId: wave, amount: 85000 }, undefined, hours(26), lead))
+    // 3. Prêt à restituer (client à prévenir)
+    const c = mk({ ticketType: 'repair', serialNumberId: sold[2].s.id, issue: 'Haut-parleur grésille', accessories: 'Coque' }, 50)
+    run(api.updateServiceTicket(c.ticketId, { status: 'diagnosing', diagnosis: 'Haut-parleur interne défectueux' }, hours(48), lead))
+    run(api.updateServiceTicket(c.ticketId, { status: 'in_repair' }, hours(30), lead))
+    run(api.updateServiceTicket(c.ticketId, { status: 'ready', workDone: 'Haut-parleur remplacé' }, hours(4), lead))
+    // 4. En attente de pièce
+    const d = mk({ ticketType: 'repair', serialNumberId: sold[3].s.id, issue: 'Face ID ne fonctionne plus', deviceCondition: 'Très bon état' }, 30)
+    run(api.updateServiceTicket(d.ticketId, { status: 'diagnosing', diagnosis: 'Module caméra TrueDepth à remplacer' }, hours(28), admin))
+    run(api.updateServiceTicket(d.ticketId, { status: 'waiting_parts', note: 'Pièce commandée chez le fournisseur, livraison sous 5 jours' }, hours(27), admin))
+    // 5. Appareil externe, devis, tout juste déposé
+    mk({ ticketType: 'repair', deviceDescription: 'Tecno Camon 20 Pro', contactName: 'Paul Kra', contactPhone: '05 05 05 05 05',
+      issue: 'Batterie gonflée', accessories: 'Chargeur', deviceCondition: 'Dos légèrement soulevé', estimate: 25000 }, 2)
+  }
 }

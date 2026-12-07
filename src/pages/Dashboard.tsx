@@ -32,6 +32,7 @@ export default function Dashboard() {
   const [start, end] = useMemo(() => range(period, from, to), [period, from, to])
 
   const { data, error, loading } = useAsync(() => api.dashboard(start, end), [api, start.getTime(), end.getTime()])
+  const sav = useAsync(() => (can('service.view') ? api.listServiceTickets() : Promise.resolve(null)), [api])
   const year = useAsync(() => { const s = new Date(); s.setMonth(s.getMonth() - 11, 1); s.setHours(0, 0, 0, 0); const e = new Date(); e.setDate(e.getDate() + 1); return api.dashboard(s, e) }, [api])
 
   // Série journalière continue : les jours sans vente valent 0 (pas de trou dans la courbe)
@@ -90,6 +91,12 @@ export default function Dashboard() {
             {fin && <StatTile label="Dettes fournisseurs" value={money(data.payables)} />}
             <StatTile label="Produits disponibles" value={num(data.availableProducts)} hint="Références en stock" />
             <StatTile label="Stock faible / rupture" value={`${data.lowStock} / ${data.outOfStock}`} tone={data.outOfStock ? 'bad' : data.lowStock ? 'warn' : undefined} />
+            {sav.data && (
+              <Link to="/garanties" className="rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <StatTile label="SAV en cours" value={num(sav.data.filter((t) => t.status !== 'returned' && t.status !== 'closed').length)}
+                  hint={`${sav.data.filter((t) => t.status === 'ready').length} prêt(s) à restituer`} tone={sav.data.some((t) => t.status === 'ready') ? 'warn' : undefined} />
+              </Link>
+            )}
           </div>
 
           {(data.lowStock > 0 || data.outOfStock > 0) && (

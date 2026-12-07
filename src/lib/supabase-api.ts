@@ -11,6 +11,7 @@ import type {
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
+  DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -477,5 +478,62 @@ export class SupabaseApi implements Api {
       status: r.status, productName: r.product_name, storage: r.storage, color: r.color, customerName: r.customer_name || null,
       customerPhone: r.customer_phone, saleReference: r.sale_reference, soldAt: r.sold_at, warrantyNumber: r.warranty_number,
       warrantyExpiresAt: r.warranty_expires_at, warrantyStatus: r.warranty_status }))
+  }
+
+  // -- Phase 4 : SAV -------------------------------------------------------
+  private toTicket(r: Row): ServiceTicket {
+    return { id: r.id, reference: r.reference, ticketType: r.ticket_type, status: r.status, customerId: r.customer_id,
+      serialNumberId: r.serial_number_id, imei: r.imei, serialNumber: r.serial_number, deviceName: r.device_name, saleReference: r.sale_reference,
+      issue: r.issue, accessories: r.accessories, deviceCondition: r.device_condition, diagnosis: r.diagnosis, workDone: r.work_done,
+      underWarranty: r.under_warranty, warrantyNumber: r.warranty_number, warrantyExpiresAt: r.warranty_expires_at, warrantyNote: r.warranty_note,
+      estimate: Number(r.estimate), cost: r.cost == null ? null : Number(r.cost), priceCharged: Number(r.price_charged),
+      amountPaid: Number(r.amount_paid), paymentMethod: r.payment_method, contactName: r.contact_name, contactPhone: r.contact_phone,
+      receivedAt: r.received_at, returnedAt: r.returned_at, updatedAt: r.updated_at, assignedToName: r.assigned_to_name, createdByName: r.created_by_name }
+  }
+
+  async listServiceTickets(): Promise<ServiceTicket[]> {
+    return (unwrap(await this.sb.rpc('list_service_tickets')) as Row[]).map((r) => this.toTicket(r))
+  }
+
+  async getServiceTicket(id: string): Promise<ServiceTicketDetail> {
+    const r = unwrap(await this.sb.rpc('get_service_ticket', { p_ticket_id: id })) as Row
+    return { ...this.toTicket(r), events: (r.events as Row[]).map((e) => ({ status: e.status, note: e.note, createdAt: e.created_at, createdByName: e.created_by_name })) }
+  }
+
+  async createServiceTicket(i: NewServiceTicketInput) {
+    const r = unwrap(await this.sb.rpc('create_service_ticket', { p: {
+      ticket_type: i.ticketType, serial_number_id: i.serialNumberId ?? null, device_description: i.deviceDescription ?? null,
+      customer_id: i.customerId ?? null, contact_name: i.contactName ?? null, contact_phone: i.contactPhone ?? null, issue: i.issue,
+      accessories: i.accessories ?? null, device_condition: i.deviceCondition ?? null, estimate: i.estimate ?? 0,
+    } })) as Row
+    return { ticketId: r.ticket_id, reference: r.reference, underWarranty: r.under_warranty }
+  }
+
+  async updateServiceTicket(id: string, i: UpdateServiceTicketInput) {
+    const p: Row = {}
+    if (i.status !== undefined) p.status = i.status
+    if (i.note !== undefined) p.note = i.note
+    if (i.diagnosis !== undefined) p.diagnosis = i.diagnosis
+    if (i.workDone !== undefined) p.work_done = i.workDone
+    if (i.cost !== undefined) p.cost = i.cost
+    if (i.priceCharged !== undefined) p.price_charged = i.priceCharged
+    if (i.underWarranty !== undefined) p.under_warranty = i.underWarranty
+    if (i.warrantyNote !== undefined) p.warranty_note = i.warrantyNote
+    unwrap(await this.sb.rpc('update_service_ticket', { p_ticket_id: id, p }))
+  }
+
+  async deliverServiceTicket(id: string, pay: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string) {
+    const r = unwrap(await this.sb.rpc('deliver_service_ticket', { p_ticket_id: id, p_method: pay?.method ?? null,
+      p_account_id: pay?.accountId ?? null, p_amount: pay?.amount ?? 0, p_note: note ?? null })) as Row
+    return { incomeReference: r.income_reference ?? null }
+  }
+
+  async deviceHistory(serialNumberId: string): Promise<DeviceHistory> {
+    const r = unwrap(await this.sb.rpc('device_history', { p_serial_id: serialNumberId })) as Row
+    return { serialNumberId: r.serial_number_id, imei1: r.imei1, imei2: r.imei2, serialNumber: r.serial_number, status: r.status,
+      condition: r.condition, receivedAt: r.received_at, productName: r.product_name, storage: r.storage, color: r.color,
+      supplierName: r.supplier_name,
+      events: (r.events as Row[]).map((e) => ({ at: e.at, kind: e.kind, type: e.type, reference: e.reference, detail: e.detail,
+        customerName: e.customer_name ?? null, by: e.by ?? null, ticketId: e.ticket_id ?? null })) }
   }
 }

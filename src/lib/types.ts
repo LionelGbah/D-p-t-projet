@@ -432,3 +432,91 @@ export interface NewProformaInput {
   notes?: string | null
   items: { variantId?: string | null; description?: string; quantity: number; unitPrice?: number | null; warranty?: string | null }[]
 }
+
+// ---------------------------------------------------------------------------
+// Phase 4 — IDEBA CARE : SAV et historique des appareils
+// ---------------------------------------------------------------------------
+export type TicketType = 'repair' | 'return' | 'complaint' | 'exchange'
+export type TicketStatus = 'received' | 'diagnosing' | 'waiting_parts' | 'in_repair' | 'ready' | 'returned' | 'rejected' | 'closed'
+export interface ServiceTicket {
+  id: string
+  reference: string
+  ticketType: TicketType
+  status: TicketStatus
+  customerId: string | null
+  serialNumberId: string | null
+  imei: string | null
+  serialNumber: string | null
+  deviceName: string
+  saleReference: string | null
+  issue: string
+  accessories: string | null
+  deviceCondition: string | null
+  diagnosis: string | null
+  workDone: string | null
+  underWarranty: boolean
+  warrantyNumber: string | null
+  warrantyExpiresAt: string | null
+  warrantyNote: string | null
+  estimate: number
+  /** Coût des pièces / sous-traitance (masqué sans droit SAV ou finance) */
+  cost: number | null
+  priceCharged: number
+  amountPaid: number
+  paymentMethod: PaymentMethod | null
+  contactName: string
+  contactPhone: string
+  receivedAt: string
+  returnedAt: string | null
+  updatedAt: string
+  assignedToName: string | null
+  createdByName: string | null
+}
+export interface ServiceTicketEvent { status: TicketStatus; note: string | null; createdAt: string; createdByName: string | null }
+export interface ServiceTicketDetail extends ServiceTicket { events: ServiceTicketEvent[] }
+export interface NewServiceTicketInput {
+  ticketType: TicketType
+  serialNumberId?: string | null
+  deviceDescription?: string | null
+  customerId?: string | null
+  contactName?: string | null
+  contactPhone?: string | null
+  issue: string
+  accessories?: string | null
+  deviceCondition?: string | null
+  estimate?: number
+}
+export interface UpdateServiceTicketInput {
+  status?: TicketStatus
+  note?: string
+  diagnosis?: string
+  workDone?: string
+  cost?: number
+  priceCharged?: number
+  underWarranty?: boolean
+  warrantyNote?: string
+}
+export interface DeviceEvent {
+  at: string
+  kind: 'stock' | 'warranty' | 'service'
+  type: string
+  reference: string | null
+  detail: string | null
+  customerName?: string | null
+  by?: string | null
+  ticketId?: string | null
+}
+export interface DeviceHistory {
+  serialNumberId: string
+  imei1: string | null
+  imei2: string | null
+  serialNumber: string | null
+  status: SerialStatus
+  condition: Condition
+  receivedAt: string
+  productName: string
+  storage: string | null
+  color: string | null
+  supplierName: string | null
+  events: DeviceEvent[]
+}

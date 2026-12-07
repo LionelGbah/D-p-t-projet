@@ -87,8 +87,8 @@ export function proformaToDoc(p: Proforma): DocModel {
   }
 }
 
-/** Affiche un document A4 réduit à la largeur disponible ; une copie pleine page sert à l'impression. */
-export function IdebaDocument({ doc, layout = 'bande' }: { doc: DocModel; layout?: ReceiptStyle }) {
+/** Affiche une page A4 réduite à la largeur disponible ; une copie pleine page sert à l'impression. */
+export function A4View({ page }: { page: ReactNode }) {
   const wrap = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   useEffect(() => {
@@ -98,7 +98,6 @@ export function IdebaDocument({ doc, layout = 'bande' }: { doc: DocModel; layout
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  const page = doc.kind === 'receipt' && layout === 'epure' ? <Epure d={doc} /> : <Bande d={doc} />
   return (
     <div ref={wrap} className="mx-auto w-full" style={{ maxWidth: W }}>
       <div id="receipt" className="receipt-page" style={{ zoom: scale }}>{page}</div>
@@ -107,12 +106,18 @@ export function IdebaDocument({ doc, layout = 'bande' }: { doc: DocModel; layout
   )
 }
 
+export function IdebaDocument({ doc, layout = 'bande' }: { doc: DocModel; layout?: ReceiptStyle }) {
+  return <A4View page={doc.kind === 'receipt' && layout === 'epure' ? <Epure d={doc} /> : <Bande d={doc} />} />
+}
+
 /** Reçu de vente (rétrocompatibilité) */
 export function IdebaReceipt({ sale, layout }: { sale: SaleDetail; layout?: ReceiptStyle }) {
   return <IdebaDocument doc={saleToDoc(sale)} layout={layout} />
 }
 
-const Page = ({ children }: { children: ReactNode }) => (
+export const DOC = { NAVY, BLUE, GREY, INK, W, f }
+
+export const Page = ({ children }: { children: ReactNode }) => (
   <div style={{ width: W, minHeight: H, background: '#fff', color: INK, fontFamily: 'Arial, Helvetica, sans-serif', position: 'relative', display: 'flex', flexDirection: 'column' }}>
     {children}
   </div>
@@ -132,6 +137,55 @@ const Row = ({ a, v, strong, color }: { a: string; v: string; strong?: boolean; 
 const fcfa = (v: number) => `${v < 0 ? '− ' : ''}${f(Math.abs(v))} F CFA`
 
 // ---------------------------------------------------------------------------
+// Modèle « Bandeau pro » (reçu, pro forma, bon SAV)
+// ---------------------------------------------------------------------------
+export function BandHeader({ title, small }: { title: string; small?: boolean }) {
+  return (
+    <div style={{ position: 'relative', height: 183 }}>
+      <svg width={W} height={183} viewBox="0 0 1240 285" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden>
+        <polygon points="0,0 1240,0 1240,285 660,285 610,235 0,235" fill={NAVY} />
+      </svg>
+      <div style={{ position: 'absolute', left: 51, top: 42, color: '#fff' }}>
+        <div style={{ fontSize: 37, fontWeight: 700, letterSpacing: 0.5 }}>{COMPANY.name}</div>
+        <div style={{ fontSize: 16, color: '#cfdcee', marginTop: 4 }}>{COMPANY.slogan}</div>
+      </div>
+      <div style={{ position: 'absolute', right: 0, width: 380, top: small ? 141 : 136, textAlign: 'center', color: '#fff', fontSize: small ? 28 : 34, fontWeight: 700 }}>
+        {title}
+      </div>
+    </div>
+  )
+}
+
+export function BandFooter({ clientSignature }: { clientSignature?: boolean }) {
+  return (
+    <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: clientSignature ? '14px 51px 20px' : '40px 51px 26px', gap: 24 }}>
+        <div style={{ fontSize: clientSignature ? 13.5 : 14.5, color: GREY, lineHeight: 1.6 }}>
+          <div>{COMPANY.address}</div>
+          {clientSignature ? <><div>{COMPANY.phone}  ·  {COMPANY.web}</div><div>{COMPANY.email}</div></>
+            : <div>{COMPANY.phone}  ·  {COMPANY.web}  ·  {COMPANY.email}</div>}
+        </div>
+        {clientSignature && (
+          <div style={{ width: 190, textAlign: 'center' }}>
+            <div style={{ height: 56 }} />
+            <div style={{ borderTop: `1.5px solid ${NAVY}`, paddingTop: 8, fontSize: 16, fontWeight: 700, color: NAVY }}>Signature du client</div>
+            <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>Lu et approuvé</div>
+          </div>
+        )}
+        <div style={{ width: clientSignature ? 190 : 230, textAlign: 'center' }}>
+          <div style={{ height: clientSignature ? 56 : 70 }} />
+          <div style={{ borderTop: `1.5px solid ${NAVY}`, paddingTop: 8, fontSize: 16, fontWeight: 700, color: NAVY }}>Cachet et signature</div>
+          <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>{COMPANY.name}</div>
+        </div>
+      </div>
+      <svg width={W} height={67} viewBox="0 0 1240 104" preserveAspectRatio="none" aria-hidden style={{ display: 'block' }}>
+        <polygon points="0,0 430,0 480,45 1240,45 1240,104 0,104" fill={NAVY} />
+      </svg>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Modèle « Bandeau pro » (reçu et pro forma)
 // ---------------------------------------------------------------------------
 function Bande({ d }: { d: DocModel }) {
@@ -144,18 +198,7 @@ function Bande({ d }: { d: DocModel }) {
   const cols = '52px 1fr 100px 50px 125px'
   return (
     <Page>
-      <div style={{ position: 'relative', height: 183 }}>
-        <svg width={W} height={183} viewBox="0 0 1240 285" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden>
-          <polygon points="0,0 1240,0 1240,285 660,285 610,235 0,235" fill={NAVY} />
-        </svg>
-        <div style={{ position: 'absolute', left: 51, top: 42, color: '#fff' }}>
-          <div style={{ fontSize: 37, fontWeight: 700, letterSpacing: 0.5 }}>{COMPANY.name}</div>
-          <div style={{ fontSize: 16, color: '#cfdcee', marginTop: 4 }}>{COMPANY.slogan}</div>
-        </div>
-        <div style={{ position: 'absolute', right: 0, width: 380, top: pro ? 141 : 136, textAlign: 'center', color: '#fff', fontSize: pro ? 28 : 34, fontWeight: 700 }}>
-          {pro ? 'FACTURE PRO FORMA' : "REÇU D'ACHAT"}
-        </div>
-      </div>
+      <BandHeader title={pro ? 'FACTURE PRO FORMA' : "REÇU D'ACHAT"} small={pro} />
 
       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '26px 51px 0' }}>
         <div style={{ maxWidth: 410 }}>
@@ -208,20 +251,7 @@ function Bande({ d }: { d: DocModel }) {
       </div>
 
       <div style={{ flex: 1 }} />
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', padding: '40px 51px 26px' }}>
-        <div style={{ fontSize: 14.5, color: GREY, lineHeight: 1.6 }}>
-          <div>{COMPANY.address}</div>
-          <div>{COMPANY.phone}  ·  {COMPANY.web}  ·  {COMPANY.email}</div>
-        </div>
-        <div style={{ width: 230, textAlign: 'center' }}>
-          <div style={{ height: 70 }} />
-          <div style={{ borderTop: `1.5px solid ${NAVY}`, paddingTop: 8, fontSize: 16, fontWeight: 700, color: NAVY }}>Cachet et signature</div>
-          <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>{COMPANY.name}</div>
-        </div>
-      </div>
-      <svg width={W} height={67} viewBox="0 0 1240 104" preserveAspectRatio="none" aria-hidden style={{ display: 'block' }}>
-        <polygon points="0,0 430,0 480,45 1240,45 1240,104 0,104" fill={NAVY} />
-      </svg>
+      <BandFooter />
     </Page>
   )
 }
@@ -294,6 +324,7 @@ function Epure({ d }: { d: DocModel }) {
       </div>
       <div style={{ padding: '36px 51px 0', display: 'flex', justifyContent: 'space-between' }}>
         <div style={{ fontSize: 16.5, fontWeight: 700, color: NAVY }}>Signature du client</div>
+            <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>Lu et approuvé</div>
         <div style={{ fontSize: 16.5, fontWeight: 700, color: NAVY }}>Cachet et signature {COMPANY.name}</div>
       </div>
 

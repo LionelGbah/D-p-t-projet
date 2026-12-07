@@ -118,9 +118,18 @@ Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans l
 - Justificatifs : stockage privé `justificatifs/<org_id>/…`, lien signé de 5 minutes.
 - Anniversaires (`upcoming_birthdays`) et relances (`customer_followups`, ajout seul) : une offre commerciale exige l'accord du client (`marketing_opt_in`) ; une relance est « convertie » si le client achète dans les 30 jours. L'offre d'anniversaire est un cadeau paramétrable par la direction, jamais une remise.
 
-## 8. Prochaines étapes techniques
+## 8. SAV et historique des appareils (Phase 4)
 
-1. Phase 4 : dossiers SAV, réclamations, historique des appareils.
+- Écritures uniquement via `create_service_ticket`, `update_service_ticket`, `deliver_service_ticket` (insert/update directs révoqués) ; chaque étape ajoute une ligne non modifiable dans `service_ticket_events`.
+- Circuit : déposé → diagnostic → (attente pièce ⇄ réparation) → prêt → restitué ; refus de prise en charge possible avec motif. Un dossier restitué est clos.
+- La garantie est déterminée par l'IMEI (`active_warranty`) ; l'exclure exige un motif, l'accorder sans garantie valide est réservé au directeur (`sales.discount.override`). Sous garantie, aucun montant ne peut être facturé (contrainte `service_tickets_warranty_free_chk`).
+- Un appareil déposé passe au statut `in_service` (un seul dossier ouvert à la fois) et reprend son statut à la restitution. Seuls les appareils vendus relèvent du SAV ; les appareils externes sont acceptés avec description et coordonnées.
+- Restitution : paiement intégral obligatoire (pas de crédit SAV, permission `payments.collect`), enregistré en « autre revenu » (`other_incomes`) et en trésorerie : il apparaît donc dans le résultat net du rapport financier. Le coût des pièces est une information interne ; les achats de pièces restent des dépenses.
+- `device_history(serial)` : mouvements de stock (réception, vente au client, annulation…), garanties et étapes SAV (ces dernières seulement avec `service.view`).
+
+## 9. Prochaines étapes techniques
+
+1. Échange d'appareil sous garantie avec sortie du stock de l'appareil de remplacement.
 2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
 3. Import Excel/CSV du catalogue.
 4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).

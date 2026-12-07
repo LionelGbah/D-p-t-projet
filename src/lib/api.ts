@@ -4,6 +4,7 @@ import type {
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType, NewProformaInput, Proforma,
+  DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
 } from './types'
 
 /**
@@ -84,6 +85,15 @@ export interface Api {
   // Factures pro forma
   listProformas(): Promise<Proforma[]>
   createProforma(input: NewProformaInput): Promise<{ proformaId: string; reference: string }>
+
+  // Phase 4 — SAV et historique des appareils
+  listServiceTickets(): Promise<ServiceTicket[]>
+  getServiceTicket(id: string): Promise<ServiceTicketDetail>
+  createServiceTicket(input: NewServiceTicketInput): Promise<{ ticketId: string; reference: string; underWarranty: boolean }>
+  updateServiceTicket(id: string, input: UpdateServiceTicketInput): Promise<void>
+  /** Restitue l'appareil ; encaisse le montant facturé s'il y en a un */
+  deliverServiceTicket(id: string, payment: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string): Promise<{ incomeReference: string | null }>
+  deviceHistory(serialNumberId: string): Promise<DeviceHistory>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

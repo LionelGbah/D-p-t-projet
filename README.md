@@ -17,7 +17,7 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | **1 — IDEBA CORE** | Authentification, tableau de bord, produits, catégories, IMEI, stocks, mouvements | ✅ Base de données complète · ✅ Interface |
 | **2 — IDEBA SALES** | Caisse, ventes, reçus, clients, paiements · achats, fournisseurs | ✅ Livré : caisse, ventes, reçus, fiche client, commandes fournisseurs, réception avec IMEI, coût de revient, paiements et dettes fournisseurs |
 | **3 — IDEBA FINANCE** | Dépenses, trésorerie, comptes, marges, créances, dettes | ✅ Livré : compte de résultat, dépenses avec justificatif, trésorerie (virements, comptage de caisse, comptes configurables), créances par ancienneté avec rappel WhatsApp, dettes fournisseurs · ✅ Anniversaires clients et offres sur mesure |
-| **4 — IDEBA CARE** | Garanties, SAV, historique appareils | ✅ Garanties auto + recherche IMEI · 🟡 Dossiers SAV : base prête |
+| **4 — IDEBA CARE** | Garanties, SAV, historique appareils | ✅ Livré : dossiers SAV (dépôt, diagnostic, réparation, restitution encaissée), garantie détectée par l'IMEI, bon de dépôt A4, historique complet de chaque appareil, alerte WhatsApp « appareil prêt » |
 | **5 — IDEBA CONNECT** | Commandes multicanales, Shopify, livraisons | 🟡 Tables prêtes (anti-doublons de synchro) |
 | **6 — TEAM & ANALYTICS** | Employés, objectifs, commissions, rapports, exports | ✅ Création des comptes employés et rôles · 🟡 Objectifs, rapports : tables prêtes · exports CSV présents |
 
@@ -36,6 +36,12 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | Facture pro forma (devis) | Reçu « Centré épuré » |
 |---|---|
 | ![Pro forma](docs/captures/p3-10-proforma.png) | ![Reçu épuré](docs/captures/p3-11-recu-epure.png) |
+
+### Phase 4 — SAV et historique des appareils
+
+| Dossiers SAV | Suivi d'un dossier | Historique d'un appareil |
+|---|---|---|
+| ![SAV](docs/captures/p4-1-sav.png) | ![Dossier](docs/captures/p4-2-dossier.png) | ![Historique](docs/captures/p4-3-historique.png) |
 
 Reçus : deux modèles au choix (« Bandeau pro » et « Centré épuré »), mémorisés sur l'appareil. Pro forma : onglet **Ventes → Pro forma**, numérotation PF-AAAA-NNNNNN, validité 1 à 90 jours, lignes du catalogue ou hors catalogue ; aucun effet sur le stock ni la caisse, et seul le directeur peut proposer un prix sous le catalogue.
 
@@ -79,7 +85,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **109 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **139 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
@@ -88,7 +94,8 @@ paiement fournisseur par le comptable uniquement, trop-perçu refusé, dettes re
 Côté finances : caisse et mobile money jamais négatifs, dépense future ou sans libellé refusée, résultat = marge − charges, approvisionnement hors charges,
 virement neutre, comptage de caisse tracé, compte désactivé inutilisable, créances = détail = tranches d'ancienneté ;
 CRM : anniversaires du jour et à venir, offre refusée sans accord du client, relance non modifiable, conversion mesurée sur 30 jours ;
-pro forma : prix sous catalogue refusé au caissier, validité bornée, document non modifiable, aucun mouvement de stock ni vente créés.
+pro forma : prix sous catalogue refusé au caissier, validité bornée, document non modifiable, aucun mouvement de stock ni vente créés ;
+SAV : garantie détectée par l'IMEI, intervention sous garantie jamais facturée, exclusion motivée, geste commercial réservé au directeur, étapes dans l'ordre, restitution réglée intégralement et entrée en trésorerie, dossier clos non modifiable, historique de l'appareil.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure

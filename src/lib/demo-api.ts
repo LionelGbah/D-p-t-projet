@@ -12,7 +12,7 @@ import type {
   PurchaseSummary, ReceptionLine, Supplier, SupplierWithStats, Employee, InviteEmployeeInput, Role,
   AccountTransaction, AccountTxKind, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
-  DeviceEvent, DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, ServiceTicketEvent, TicketStatus, UpdateServiceTicketInput,
+  DeviceEvent, DeviceHistory, NewOrderInput, OrderDetail, OrderHistory, OrderStatus, OrderSummary, SalePaymentInput, Delivery, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, ServiceTicketEvent, TicketStatus, UpdateServiceTicketInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 import { money } from './format'
@@ -39,6 +39,10 @@ interface DTicket extends Omit<ServiceTicket, 'imei' | 'serialNumber' | 'deviceN
   deviceDescription: string | null; warrantyId: string | null; createdBy: string; serialPrevStatus: SerialStatus | null
   events: (Omit<ServiceTicketEvent, 'createdByName'> & { createdBy: string })[]
 }
+interface DOrderItem { id: string; variantId: string | null; description: string; quantity: number; unitPrice: number; sku: string | null; serialId: string | null; reserved: boolean }
+interface DOrder extends Omit<OrderSummary, 'subtotal' | 'total' | 'itemsCount' | 'unmatched' | 'saleReference' | 'courierName' | 'createdByName'> {
+  createdBy: string; items: DOrderItem[]; history: (Omit<OrderHistory, 'changedByName'> & { changedBy: string })[]; deliveries: Delivery[]
+}
 interface DPurchaseItem { id: string; variantId: string; qtyOrdered: number; qtyReceived: number; unitCost: number; landedUnitCost: number | null }
 interface DPurchase { id: string; reference: string; supplierId: string; status: PurchaseStatus; orderedAt: string; expectedAt: string | null; supplierInvoiceRef: string | null; shippingFees: number; otherFees: number; notes: string | null; amountPaid: number; items: DPurchaseItem[]; createdAt: string }
 
@@ -55,6 +59,7 @@ interface DemoDb {
   otherIncomes: DOtherIncome[]
   followups: DFollowup[]
   tickets: DTicket[]
+  orders: DOrder[]
   proformas: (Omit<Proforma, 'expiresAt' | 'createdByName'> & { createdBy: string })[]
   crm: CrmSettings
   accountTx: DAccountTx[]
@@ -89,6 +94,7 @@ export class DemoApi implements Api {
     this.db = raw ? (JSON.parse(raw) as DemoDb) : seed()
     this.db.proformas ??= []
     if (!this.db.tickets) { this.db.tickets = []; seedService(this) }
+    if (!this.db.orders) { this.db.orders = []; seedOrders(this) }
     this.save()
   }
 
@@ -131,6 +137,9 @@ export class DemoApi implements Api {
     for (const m of this.db.movements) onHand.set(m.variantId, (onHand.get(m.variantId) ?? 0) + m.quantity)
     const reserved = new Map<string, number>()
     for (const s of this.db.serials) if (s.status === 'reserved') reserved.set(s.variantId, (reserved.get(s.variantId) ?? 0) + 1)
+    for (const o of this.db.orders ?? []) for (const it of o.items) {
+      if (it.reserved && !it.serialId && it.variantId) reserved.set(it.variantId, (reserved.get(it.variantId) ?? 0) + it.quantity)
+    }
     return delay(this.db.variants.map((v) => {
       const p = this.db.products.find((x) => x.id === v.productId)!
       const c = this.db.categories.find((x) => x.id === p.categoryId)!
@@ -1179,6 +1188,208 @@ export class DemoApi implements Api {
       supplierName: s.supplierId ? this.db.suppliers.find((x) => x.id === s.supplierId)?.name ?? null : null, events })
   }
 
+
+  // -- Phase 5 : commandes et livraisons --------------------------------------
+  private toOrder(o: DOrder): OrderSummary {
+    const subtotal = o.items.reduce((a, i) => a + i.quantity * i.unitPrice, 0)
+    const { items, history: _h, deliveries, createdBy, ...rest } = o // eslint-disable-line @typescript-eslint/no-unused-vars
+    return { ...rest, subtotal, total: subtotal + o.deliveryFee, itemsCount: items.reduce((a, i) => a + i.quantity, 0),
+      unmatched: items.filter((i) => !i.variantId).length, saleReference: o.saleId ? this.db.sales.find((x) => x.id === o.saleId)?.reference ?? null : null,
+      courierName: deliveries.at(-1)?.courierName ?? null, createdByName: this.userName(createdBy) }
+  }
+  private orderOf(id: string) {
+    const o = this.db.orders.find((x) => x.id === id)
+    if (!o) throw new BusinessError('Commande introuvable')
+    return o
+  }
+  private setOrderStatus(o: DOrder, to: OrderStatus, note: string | null, at: string, by: string) {
+    o.history.push({ fromStatus: o.status, toStatus: to, note, changedAt: at, changedBy: by }); o.status = to
+  }
+  private availableFor(variantId: string) {
+    return this.onHand(variantId) - this.db.serials.filter((s) => s.variantId === variantId && s.status === 'reserved').length
+      - this.db.orders.flatMap((o) => o.items).filter((i) => i.reserved && !i.serialId && i.variantId === variantId).reduce((a, i) => a + i.quantity, 0)
+  }
+  private releaseOrder(o: DOrder) {
+    for (const it of o.items) {
+      if (!it.reserved) continue
+      const s = it.serialId ? this.db.serials.find((x) => x.id === it.serialId) : null
+      if (s?.status === 'reserved') s.status = 'available'
+      it.reserved = false
+    }
+  }
+
+  async listOrders(): Promise<OrderSummary[]> {
+    this.require('orders.view')
+    return delay(this.db.orders.map((o) => this.toOrder(o)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  }
+
+  async getOrder(id: string): Promise<OrderDetail> {
+    this.require('orders.view')
+    const o = this.orderOf(id)
+    return delay({ ...this.toOrder(o),
+      items: o.items.map((i) => {
+        const v = i.variantId ? this.db.variants.find((x) => x.id === i.variantId) : null
+        const p = v ? this.db.products.find((x) => x.id === v.productId) : null
+        return { id: i.id, variantId: i.variantId, description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, sku: i.sku,
+          serialNumberId: i.serialId, imei: i.serialId ? this.db.serials.find((x) => x.id === i.serialId)?.imei1 ?? null : null, isSerialized: !!p?.isSerialized }
+      }),
+      history: o.history.map(({ changedBy, ...h }) => ({ ...h, changedByName: this.userName(changedBy) })), deliveries: o.deliveries })
+  }
+
+  async createOrder(i: NewOrderInput, at?: string, asUser?: string, external?: { externalId: string; paidOnline: boolean; items: DOrderItem[] }) {
+    if (!asUser) this.require('orders.manage')
+    const when = at ?? new Date().toISOString(); const by = asUser ?? this.session!.userId
+    if (!external && !i.items.length) throw new BusinessError('La commande ne contient aucun article')
+    if (i.deliveryFee < 0) throw new BusinessError('Frais de livraison invalides')
+    let customerId = i.customerId ?? null
+    if (!customerId && i.contactPhone) customerId = this.db.customers.find((c) => c.phone === i.contactPhone?.trim())?.id ?? null
+    const c = this.customerName(customerId)
+    const contactName = i.contactName?.trim() || c.name; const contactPhone = i.contactPhone?.trim() || c.phone
+    if (!contactName || !contactPhone) throw new BusinessError('Nom et téléphone du client obligatoires')
+    if (i.channel !== 'store' && !i.deliveryAddress?.trim() && !i.deliveryCommune?.trim()) throw new BusinessError("Indiquez la commune ou l'adresse de livraison")
+    const items: DOrderItem[] = external?.items ?? i.items.map((l) => {
+      const v = this.db.variants.find((x) => x.id === l.variantId)
+      if (!v) throw new BusinessError('Produit introuvable')
+      const p = this.db.products.find((x) => x.id === v.productId)!
+      const list = v.promoPrice ?? v.salePrice; const price = l.unitPrice ?? list
+      if (l.quantity <= 0) throw new BusinessError('Quantité invalide')
+      if (price < list && !asUser && !this.can('sales.discount.override')) throw new BusinessError('Remise non autorisée : seul le directeur peut accorder un prix inférieur au catalogue')
+      return { id: uid(), variantId: v.id, description: [p.name, v.storage, v.color].filter(Boolean).join(' '), quantity: l.quantity, unitPrice: Math.round(price), sku: v.sku, serialId: null, reserved: false }
+    })
+    const reference = this.nextRef('CMD'); const id = uid()
+    this.db.orders.push({ id, reference, channel: i.channel, externalId: external?.externalId ?? null, status: 'new', customerId, contactName, contactPhone,
+      deliveryFee: Math.round(i.deliveryFee), deliveryAddress: i.deliveryAddress?.trim() || null, deliveryCommune: i.deliveryCommune?.trim() || null,
+      notes: i.notes?.trim() || null, paidOnline: external?.paidOnline ?? false, createdAt: when, deliveredAt: null, cancelReason: null, saleId: null,
+      createdBy: by, items, deliveries: [], history: [{ fromStatus: null, toStatus: 'new', note: null, changedAt: when, changedBy: by }] })
+    if (!at) this.save()
+    return delay({ orderId: id, reference })
+  }
+
+  async matchOrderItem(itemId: string, variantId: string) {
+    this.require('orders.manage')
+    const o = this.db.orders.find((x) => x.items.some((i) => i.id === itemId))
+    if (!o) throw new BusinessError('Commande introuvable')
+    if (o.status !== 'new') throw new BusinessError('Seule une commande nouvelle peut être modifiée')
+    const v = this.db.variants.find((x) => x.id === variantId)
+    if (!v) throw new BusinessError('Produit introuvable')
+    const it = o.items.find((i) => i.id === itemId)!
+    it.variantId = v.id; it.sku = v.sku
+    this.save(); await delay(null)
+  }
+
+  async confirmOrder(id: string, serials: Record<string, string>, note?: string, at?: string, asUser?: string) {
+    if (!asUser) this.require('orders.manage')
+    const o = this.orderOf(id)
+    if (o.status !== 'new') throw new BusinessError('Seule une commande nouvelle peut être confirmée')
+    for (const it of o.items) {
+      if (!it.variantId) throw new BusinessError(`Associez « ${it.description} » à un article du catalogue avant de confirmer`)
+      const v = this.db.variants.find((x) => x.id === it.variantId)!
+      const p = this.db.products.find((x) => x.id === v.productId)!
+      if (this.availableFor(v.id) < it.quantity) throw new BusinessError(`Stock disponible insuffisant pour « ${it.description} » (${Math.max(this.availableFor(v.id), 0)})`)
+      if (p.isSerialized) {
+        if (it.quantity !== 1) throw new BusinessError(`« ${it.description} » : un appareil par ligne`)
+        const s = serials[it.id] ? this.db.serials.find((x) => x.id === serials[it.id]) : null
+        if (!serials[it.id]) throw new BusinessError(`Choisissez l'IMEI de « ${it.description} »`)
+        if (!s || s.variantId !== v.id || s.status !== 'available') throw new BusinessError(`Appareil non disponible pour « ${it.description} »`)
+      }
+    }
+    for (const it of o.items) {
+      const sid = serials[it.id]
+      if (sid) { this.db.serials.find((x) => x.id === sid)!.status = 'reserved'; it.serialId = sid }
+      it.reserved = true
+    }
+    this.setOrderStatus(o, 'confirmed', note?.trim() || 'Stock réservé', at ?? new Date().toISOString(), asUser ?? this.session!.userId)
+    if (!at) this.save()
+    await delay(null)
+  }
+
+  async updateOrderStatus(id: string, i: { status: OrderStatus; note?: string; courierName?: string; courierPhone?: string }, at?: string, asUser?: string) {
+    if (!asUser) this.require('orders.manage')
+    const when = at ?? new Date().toISOString()
+    const o = this.orderOf(id)
+    const ok = (o.status === 'confirmed' && i.status === 'preparing') || (o.status === 'preparing' && i.status === 'out_for_delivery') || (o.status === 'out_for_delivery' && i.status === 'preparing')
+    if (!ok) throw new BusinessError(`Étape impossible : « ${o.status} » → « ${i.status} »`)
+    const note = i.note?.trim() || null
+    let label = note
+    if (i.status === 'out_for_delivery') {
+      if (!i.courierName?.trim()) throw new BusinessError('Indiquez le livreur')
+      o.deliveries.push({ courierName: i.courierName.trim(), courierPhone: i.courierPhone?.trim() || null, status: 'in_transit', fee: o.deliveryFee,
+        cashCollected: 0, scheduledAt: when, deliveredAt: null, notes: note })
+      label = ['Livreur : ' + i.courierName.trim(), note].filter(Boolean).join(' — ')
+    } else if (o.status === 'out_for_delivery') {
+      if (!note) throw new BusinessError("Motif obligatoire en cas d'échec de livraison")
+      const d = o.deliveries.find((x) => x.status === 'in_transit'); if (d) { d.status = 'failed'; d.notes = [d.notes, note].filter(Boolean).join(' — ') }
+      label = 'Échec de livraison : ' + note
+    }
+    this.setOrderStatus(o, i.status, label, when, asUser ?? this.session!.userId)
+    if (!at) this.save()
+    await delay(null)
+  }
+
+  async deliverOrder(id: string, payments: SalePaymentInput[], note?: string, at?: string, asUser?: string) {
+    if (!asUser) this.require('orders.manage')
+    const when = at ?? new Date().toISOString()
+    const o = this.orderOf(id)
+    if (!['out_for_delivery', 'preparing', 'confirmed'].includes(o.status)) throw new BusinessError("La commande doit être confirmée avant d'être livrée ou remise")
+    if (o.status !== 'out_for_delivery' && o.channel !== 'store' && o.deliveryFee > 0) throw new BusinessError("Mettez d'abord la commande en livraison (livreur)")
+    let customerId = o.customerId ?? (o.contactPhone ? this.db.customers.find((c) => c.phone === o.contactPhone)?.id ?? null : null)
+    const snapshot = JSON.stringify({ items: o.items, serials: this.db.serials.filter((s) => o.items.some((i) => i.serialId === s.id)).map((s) => [s.id, s.status]) })
+    this.releaseOrder(o)
+    // createSale écrit de façon synchrone : on récupère la vente aussitôt pour que tout soit enregistré dans le même tour
+    let newCustomer: Customer | null = null
+    if (!customerId && o.contactPhone) {
+      const [first, ...rest] = o.contactName.split(' ')
+      newCustomer = { id: uid(), firstName: rest.length ? first : null, lastName: rest.join(' ') || first || 'Client', phone: o.contactPhone, email: null,
+        commune: o.deliveryCommune, birthDate: null, notes: `Créé à la livraison de ${o.reference}`, marketingOptIn: false } as Customer
+    }
+    if (newCustomer) this.db.customers.push(newCustomer)
+    const before = this.db.sales.length
+    const pending = this.createSale({ customerId: newCustomer?.id ?? customerId, channel: o.channel, withDelivery: o.deliveryFee > 0, deliveryFee: o.deliveryFee, notes: `Commande ${o.reference}`,
+      items: o.items.map((i) => ({ variantId: i.variantId!, serialNumberId: i.serialId ?? undefined, quantity: i.quantity, unitPrice: i.unitPrice, discount: 0 })), payments }, at, asUser)
+    const sale = this.db.sales.length > before ? this.db.sales[this.db.sales.length - 1] : null
+    if (!sale) {
+      // Tout ou rien : on remet les réservations et on renvoie l'erreur de la vente
+      const snap = JSON.parse(snapshot) as { items: DOrderItem[]; serials: [string, SerialStatus][] }
+      o.items = snap.items
+      for (const [sid, st] of snap.serials) this.db.serials.find((x) => x.id === sid)!.status = st
+      if (newCustomer) this.db.customers = this.db.customers.filter((c) => c !== newCustomer)
+      await pending
+      throw new BusinessError('Vente impossible')
+    }
+    if (newCustomer) customerId = newCustomer.id
+    const d = o.deliveries.find((x) => x.status === 'in_transit')
+    if (d) { d.status = 'delivered'; d.deliveredAt = when; d.cashCollected = payments.reduce((a, p) => a + p.amount, 0) }
+    o.saleId = sale.id; o.customerId = customerId; o.deliveredAt = when
+    this.setOrderStatus(o, 'delivered', [`Vente ${sale.reference}`, note?.trim()].filter(Boolean).join(' — '), when, asUser ?? this.session!.userId)
+    if (!at) this.save()
+    await pending
+    return { saleId: sale.id, reference: sale.reference }
+  }
+
+  async cancelOrder(id: string, reason: string, at?: string, asUser?: string) {
+    if (!asUser) this.require('orders.manage')
+    const o = this.orderOf(id)
+    if (o.status === 'delivered' || o.status === 'cancelled') throw new BusinessError('Commande déjà livrée ou annulée')
+    if (!reason.trim()) throw new BusinessError("Motif d'annulation obligatoire")
+    this.releaseOrder(o)
+    for (const d of o.deliveries) if (d.status === 'in_transit') d.status = 'cancelled'
+    o.cancelReason = reason.trim()
+    this.setOrderStatus(o, 'cancelled', 'Annulée : ' + reason.trim(), at ?? new Date().toISOString(), asUser ?? this.session!.userId)
+    if (!at) this.save()
+    await delay(null)
+  }
+
+  /** Simule l'arrivée d'une commande idebatech.com (webhook Shopify) */
+  seedWebOrder(externalId: string, contactName: string, contactPhone: string, commune: string, fee: number, lines: { sku: string; title: string; quantity: number; price: number }[], at: string) {
+    if (this.db.orders.some((o) => o.channel === 'website' && o.externalId === externalId)) return
+    const items: DOrderItem[] = lines.map((l) => {
+      const v = this.db.variants.find((x) => x.sku === l.sku)
+      return { id: uid(), variantId: v?.id ?? null, description: l.title, quantity: l.quantity, unitPrice: l.price, sku: l.sku, serialId: null, reserved: false }
+    })
+    void this.createOrder({ channel: 'website', contactName, contactPhone, deliveryCommune: commune, deliveryFee: fee, items: [], notes: `Shopify #${externalId.slice(-4)}` },
+      at, 'system', { externalId, paidOnline: false, items })
+  }
+
   /** Utilisé par le jeu de données initial */
   seedHistory(floor: Map<string, number> = new Map()) {
     const avail = (vid: string) => this.db.serials.filter((s) => s.variantId === vid && s.status === 'available').length
@@ -1286,7 +1497,7 @@ function seed(): DemoDb {
     ],
     expenseCategories: ([['Loyer', false], ['Salaires', false], ['Transport', false], ['Électricité', false], ['Internet', false], ['Publicité', false],
       ['Approvisionnement', true], ['Frais bancaires', false], ['Autres charges', false]] as const).map(([name, isCogs]) => ({ id: uid(), name, isCogs })),
-    otherIncomes: [], followups: [], proformas: [], tickets: [], crm: { ...DEFAULT_CRM },
+    otherIncomes: [], followups: [], proformas: [], tickets: [], orders: [], crm: { ...DEFAULT_CRM },
     accountTx: [],
     warrantyRules: [
       { categorySlug: 'iphone', condition: 'new', months: 6, type: 'manufacturer+shop', conditions: "Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d'achat." },
@@ -1386,6 +1597,7 @@ function seed(): DemoDb {
   api.seedHistory(floor)
   api.seedPurchasing()
   seedService(api)
+  seedOrders(api)
   // Deux pro forma récentes (entreprise et particulier)
   const pick = (prefix: string) => db.variants.find((v) => v.sku.startsWith(prefix))
   const pfA = [pick('IPHONE15PR-256'), pick('CHARGEURUS')].filter(Boolean) as DVariant[]
@@ -1450,5 +1662,51 @@ function seedService(api: DemoApi) {
     // 5. Appareil externe, devis, tout juste déposé
     mk({ ticketType: 'repair', deviceDescription: 'Tecno Camon 20 Pro', contactName: 'Paul Kra', contactPhone: '05 05 05 05 05',
       issue: 'Batterie gonflée', accessories: 'Chargeur', deviceCondition: 'Dos légèrement soulevé', estimate: 25000 }, 2)
+  }
+}
+
+/** Commandes de démonstration : une par étape du circuit, tous canaux. */
+function seedOrders(api: DemoApi) {
+  const db = (api as unknown as { db: DemoDb }).db
+  const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString()
+  const run = (p: Promise<unknown>) => { p.catch(() => { /* jeu de démonstration : étape ignorée */ }) }
+  const avail = (pred: (v: DVariant) => boolean) => db.variants.filter(pred).find((v) => db.serials.some((s) => s.variantId === v.id && s.status === 'available'))
+  const accessory = db.variants.find((v) => !db.products.find((p) => p.id === v.productId)!.isSerialized && db.movements.filter((m) => m.variantId === v.id).reduce((a, m) => a + m.quantity, 0) > 5)
+  const phone = avail((v) => v.sku.startsWith('IPHONE13') || v.sku.startsWith('IPHONE14')) ?? avail(() => true)
+  const phone2 = avail((v) => v.id !== phone?.id && (v.sku.startsWith('SAMSUNG') || v.sku.startsWith('GALAXY'))) ?? avail((v) => v.id !== phone?.id)
+  if (!phone || !accessory || !phone2) return
+  const serial = (v: DVariant, skip = 0) => db.serials.filter((s) => s.variantId === v.id && s.status === 'available')[skip]?.id
+  const wave = db.accounts.find((a) => a.accountType === 'wave')!.id
+  const lead = 'demo-sales_lead'
+  const mk = (i: NewOrderInput, h: number) => { run(api.createOrder(i, hours(h), lead)); return db.orders[db.orders.length - 1] }
+  const price = (v: DVariant) => v.promoPrice ?? v.salePrice
+  {
+    // Livrée il y a 2 jours (WhatsApp, Cocody)
+    const a = mk({ channel: 'whatsapp', contactName: 'Fatou Sanogo', contactPhone: '0707112233', deliveryCommune: 'Cocody', deliveryAddress: 'Angré 8e tranche', deliveryFee: 2000,
+      items: [{ variantId: phone2.id, quantity: 1 }, { variantId: accessory.id, quantity: 1 }] }, 60)
+    run(api.confirmOrder(a.id, { [a.items[0].id]: serial(phone2)! }, undefined, hours(59), lead))
+    run(api.updateOrderStatus(a.id, { status: 'preparing' }, hours(58), lead))
+    run(api.updateOrderStatus(a.id, { status: 'out_for_delivery', courierName: 'Yao Moto', courierPhone: '0505050505' }, hours(52), lead))
+    run(api.deliverOrder(a.id, [{ method: 'wave', accountId: wave, amount: price(phone2) + price(accessory) + 2000 }], undefined, hours(50), lead))
+    // En livraison (téléphone, Yopougon)
+    const b = mk({ channel: 'phone', contactName: 'Jean-Marc Yapi', contactPhone: '0101445566', deliveryCommune: 'Yopougon', deliveryAddress: 'Siporex, face à la mairie', deliveryFee: 2500,
+      items: [{ variantId: phone.id, quantity: 1 }] }, 8)
+    run(api.confirmOrder(b.id, { [b.items[0].id]: serial(phone)! }, undefined, hours(7), lead))
+    run(api.updateOrderStatus(b.id, { status: 'preparing' }, hours(6), lead))
+    run(api.updateOrderStatus(b.id, { status: 'out_for_delivery', courierName: 'Koffi Express', courierPhone: '0545454545' }, hours(1), lead))
+    // Confirmée, à préparer (réseaux sociaux)
+    const c = mk({ channel: 'social', contactName: 'Mariam Ouattara', contactPhone: '0758990011', deliveryCommune: 'Marcory', deliveryFee: 1500,
+      items: [{ variantId: accessory.id, quantity: 2 }] }, 5)
+    run(api.confirmOrder(c.id, {}, undefined, hours(4), lead))
+    // Nouvelle (WhatsApp)
+    mk({ channel: 'whatsapp', contactName: 'Serge Aka', contactPhone: '0777665544', deliveryCommune: 'Plateau', deliveryAddress: 'Immeuble Alpha 2000', deliveryFee: 1000,
+      items: [{ variantId: accessory.id, quantity: 1 }], notes: 'Livrer après 17 h' }, 2)
+    // Annulée
+    const e = mk({ channel: 'whatsapp', contactName: 'Didier Gnagne', contactPhone: '0709080706', deliveryCommune: 'Abobo', deliveryFee: 2500,
+      items: [{ variantId: accessory.id, quantity: 1 }] }, 30)
+    run(api.cancelOrder(e.id, 'Client injoignable après 3 appels', hours(26), lead))
+    // Arrivée de idebatech.com (Shopify) avec un article à associer
+    api.seedWebOrder('5843219001', 'Aïcha Diallo', '0748123456', 'Treichville', 1500,
+      [{ sku: accessory.sku, title: 'Accessoire (idebatech.com)', quantity: 1, price: price(accessory) }, { sku: 'COQ-IP15-NOIR', title: 'Coque silicone iPhone 15 — Noir', quantity: 1, price: 7000 }], hours(1.5))
   }
 }

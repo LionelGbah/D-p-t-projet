@@ -11,7 +11,7 @@ import type {
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
-  DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
+  DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -535,5 +535,60 @@ export class SupabaseApi implements Api {
       supplierName: r.supplier_name,
       events: (r.events as Row[]).map((e) => ({ at: e.at, kind: e.kind, type: e.type, reference: e.reference, detail: e.detail,
         customerName: e.customer_name ?? null, by: e.by ?? null, ticketId: e.ticket_id ?? null })) }
+  }
+
+  // -- Phase 5 : commandes ---------------------------------------------------
+  private toOrder(r: Row): OrderSummary {
+    return { id: r.id, reference: r.reference, channel: r.channel, externalId: r.external_id, status: r.status, customerId: r.customer_id,
+      contactName: r.contact_name ?? '', contactPhone: r.contact_phone, subtotal: Number(r.subtotal), deliveryFee: Number(r.delivery_fee),
+      total: Number(r.total), deliveryAddress: r.delivery_address, deliveryCommune: r.delivery_commune, notes: r.notes, paidOnline: r.paid_online,
+      createdAt: r.created_at, deliveredAt: r.delivered_at, cancelReason: r.cancel_reason, itemsCount: Number(r.items_count),
+      unmatched: Number(r.unmatched), saleId: r.sale_id, saleReference: r.sale_reference, courierName: r.courier_name, createdByName: r.created_by_name }
+  }
+
+  async listOrders(): Promise<OrderSummary[]> {
+    return (unwrap(await this.sb.rpc('list_orders')) as Row[]).map((r) => this.toOrder(r))
+  }
+
+  async getOrder(id: string): Promise<OrderDetail> {
+    const r = unwrap(await this.sb.rpc('get_order', { p_order_id: id })) as Row
+    return { ...this.toOrder(r),
+      items: (r.items as Row[]).map((i) => ({ id: i.id, variantId: i.variant_id, description: i.description, quantity: i.quantity,
+        unitPrice: Number(i.unit_price), sku: i.sku, serialNumberId: i.serial_number_id, imei: i.imei, isSerialized: !!i.is_serialized })),
+      history: (r.history as Row[]).map((h) => ({ fromStatus: h.from_status, toStatus: h.to_status, note: h.note, changedAt: h.changed_at, changedByName: h.changed_by_name })),
+      deliveries: (r.deliveries as Row[]).map((d) => ({ courierName: d.courier_name, courierPhone: d.courier_phone, status: d.status, fee: Number(d.fee),
+        cashCollected: Number(d.cash_collected), scheduledAt: d.scheduled_at, deliveredAt: d.delivered_at, notes: d.notes })) }
+  }
+
+  async createOrder(i: NewOrderInput) {
+    const r = unwrap(await this.sb.rpc('create_order', { p: {
+      channel: i.channel, customer_id: i.customerId ?? null, contact_name: i.contactName ?? null, contact_phone: i.contactPhone ?? null,
+      delivery_fee: i.deliveryFee, delivery_address: i.deliveryAddress ?? null, delivery_commune: i.deliveryCommune ?? null, notes: i.notes ?? null,
+      items: i.items.map((l) => ({ variant_id: l.variantId, quantity: l.quantity, unit_price: l.unitPrice ?? null })),
+    } })) as Row
+    return { orderId: r.order_id, reference: r.reference }
+  }
+
+  async matchOrderItem(itemId: string, variantId: string) {
+    unwrap(await this.sb.rpc('match_order_item', { p_item_id: itemId, p_variant_id: variantId }))
+  }
+
+  async confirmOrder(id: string, serials: Record<string, string>, note?: string) {
+    unwrap(await this.sb.rpc('confirm_order', { p_order_id: id, p_serials: serials, p_note: note ?? null }))
+  }
+
+  async updateOrderStatus(id: string, i: { status: OrderStatus; note?: string; courierName?: string; courierPhone?: string }) {
+    unwrap(await this.sb.rpc('update_order_status', { p_order_id: id, p: { status: i.status, note: i.note ?? null,
+      courier_name: i.courierName ?? null, courier_phone: i.courierPhone ?? null } }))
+  }
+
+  async deliverOrder(id: string, payments: SalePaymentInput[], note?: string) {
+    const r = unwrap(await this.sb.rpc('deliver_order', { p_order_id: id, p_note: note ?? null,
+      p_payments: payments.map((p) => ({ method: p.method, account_id: p.accountId, amount: p.amount, external_reference: p.externalReference ?? null })) })) as Row
+    return { saleId: r.sale_id, reference: r.reference }
+  }
+
+  async cancelOrder(id: string, reason: string) {
+    unwrap(await this.sb.rpc('cancel_order', { p_order_id: id, p_reason: reason }))
   }
 }

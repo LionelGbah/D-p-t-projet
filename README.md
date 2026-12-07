@@ -18,7 +18,7 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | **2 — IDEBA SALES** | Caisse, ventes, reçus, clients, paiements · achats, fournisseurs | ✅ Livré : caisse, ventes, reçus, fiche client, commandes fournisseurs, réception avec IMEI, coût de revient, paiements et dettes fournisseurs |
 | **3 — IDEBA FINANCE** | Dépenses, trésorerie, comptes, marges, créances, dettes | ✅ Livré : compte de résultat, dépenses avec justificatif, trésorerie (virements, comptage de caisse, comptes configurables), créances par ancienneté avec rappel WhatsApp, dettes fournisseurs · ✅ Anniversaires clients et offres sur mesure |
 | **4 — IDEBA CARE** | Garanties, SAV, historique appareils | ✅ Livré : dossiers SAV (dépôt, diagnostic, réparation, restitution encaissée), garantie détectée par l'IMEI, bon de dépôt A4, historique complet de chaque appareil, alerte WhatsApp « appareil prêt » |
-| **5 — IDEBA CONNECT** | Commandes multicanales, Shopify, livraisons | 🟡 Tables prêtes (anti-doublons de synchro) |
+| **5 — IDEBA CONNECT** | Commandes multicanales, Shopify, livraisons | ✅ Livré : commandes WhatsApp / téléphone / réseaux sociaux / idebatech.com, réservation du stock et des IMEI, livreur, livraison encaissée transformée en vente, échec et annulation motivés · import Shopify signé (webhook) et publication des disponibilités |
 | **6 — TEAM & ANALYTICS** | Employés, objectifs, commissions, rapports, exports | ✅ Création des comptes employés et rôles · 🟡 Objectifs, rapports : tables prêtes · exports CSV présents |
 
 ### Phase 2 — achats et équipe
@@ -42,6 +42,12 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | Dossiers SAV | Suivi d'un dossier | Historique d'un appareil |
 |---|---|---|
 | ![SAV](docs/captures/p4-1-sav.png) | ![Dossier](docs/captures/p4-2-dossier.png) | ![Historique](docs/captures/p4-3-historique.png) |
+
+### Phase 5 — commandes et livraisons
+
+| Commandes | Suivi et encaissement à la livraison | Saisie d'une commande WhatsApp |
+|---|---|---|
+| ![Commandes](docs/captures/p5-1-commandes.png) | ![Livraison](docs/captures/p5-2-livraison.png) | ![Saisie](docs/captures/p5-3-saisie.png) |
 
 Reçus : deux modèles au choix (« Bandeau pro » et « Centré épuré »), mémorisés sur l'appareil. Pro forma : onglet **Ventes → Pro forma**, numérotation PF-AAAA-NNNNNN, validité 1 à 90 jours, lignes du catalogue ou hors catalogue ; aucun effet sur le stock ni la caisse, et seul le directeur peut proposer un prix sous le catalogue.
 
@@ -85,7 +91,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **139 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **168 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
@@ -95,19 +101,20 @@ Côté finances : caisse et mobile money jamais négatifs, dépense future ou sa
 virement neutre, comptage de caisse tracé, compte désactivé inutilisable, créances = détail = tranches d'ancienneté ;
 CRM : anniversaires du jour et à venir, offre refusée sans accord du client, relance non modifiable, conversion mesurée sur 30 jours ;
 pro forma : prix sous catalogue refusé au caissier, validité bornée, document non modifiable, aucun mouvement de stock ni vente créés ;
-SAV : garantie détectée par l'IMEI, intervention sous garantie jamais facturée, exclusion motivée, geste commercial réservé au directeur, étapes dans l'ordre, restitution réglée intégralement et entrée en trésorerie, dossier clos non modifiable, historique de l'appareil.
+SAV : garantie détectée par l'IMEI, intervention sous garantie jamais facturée, exclusion motivée, geste commercial réservé au directeur, étapes dans l'ordre, restitution réglée intégralement et entrée en trésorerie, dossier clos non modifiable, historique de l'appareil ;
+commandes : client ou contact obligatoire, adresse exigée hors retrait boutique, stock et IMEI réservés à la confirmation puis libérés à l'annulation, livreur obligatoire, historique complet, encaissement limité au total, import Shopify idempotent et réservé au serveur, article inconnu à associer avant confirmation.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure
 
 ```
 supabase/migrations/   Schéma, fonctions métier, RLS, données de référence (9 migrations)
-supabase/functions/    Edge Function invite-employee (création des comptes)
+supabase/functions/    Edge Functions : invite-employee (comptes), shopify-webhook (commandes web), shopify-sync (disponibilités)
 supabase/tests/        Simulation locale de Supabase + scénarios de validation
 src/lib/api.ts         Contrat d'accès aux données (Supabase ou démo)
 src/lib/supabase-api.ts  Implémentation production (RPC + RLS)
 src/lib/demo-api.ts    Implémentation démonstration (mêmes règles, données locales)
-src/pages/             Tableau de bord, Caisse, Ventes, Produits, Stocks, Clients (anniversaires), Garanties, Achats, Finances, Employés
+src/pages/             Tableau de bord, Caisse, Ventes, Produits, Stocks, Clients (anniversaires), Garanties & SAV, Achats, Finances, Commandes, Employés
 docs/ARCHITECTURE.md   Décisions d'architecture et règles de gestion
 ```
 

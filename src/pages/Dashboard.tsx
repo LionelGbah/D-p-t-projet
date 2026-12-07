@@ -33,6 +33,7 @@ export default function Dashboard() {
 
   const { data, error, loading } = useAsync(() => api.dashboard(start, end), [api, start.getTime(), end.getTime()])
   const sav = useAsync(() => (can('service.view') ? api.listServiceTickets() : Promise.resolve(null)), [api])
+  const orders = useAsync(() => (can('orders.view') ? api.listOrders() : Promise.resolve(null)), [api])
   const year = useAsync(() => { const s = new Date(); s.setMonth(s.getMonth() - 11, 1); s.setHours(0, 0, 0, 0); const e = new Date(); e.setDate(e.getDate() + 1); return api.dashboard(s, e) }, [api])
 
   // Série journalière continue : les jours sans vente valent 0 (pas de trou dans la courbe)
@@ -95,6 +96,13 @@ export default function Dashboard() {
               <Link to="/garanties" className="rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
                 <StatTile label="SAV en cours" value={num(sav.data.filter((t) => t.status !== 'returned' && t.status !== 'closed').length)}
                   hint={`${sav.data.filter((t) => t.status === 'ready').length} prêt(s) à restituer`} tone={sav.data.some((t) => t.status === 'ready') ? 'warn' : undefined} />
+              </Link>
+            )}
+            {orders.data && (
+              <Link to="/commandes" className="rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <StatTile label="Commandes à traiter" value={num(orders.data.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled').length)}
+                  hint={`${orders.data.filter((o) => o.status === 'new').length} nouvelle(s) · ${orders.data.filter((o) => o.status === 'out_for_delivery').length} en livraison`}
+                  tone={orders.data.some((o) => o.status === 'new') ? 'warn' : undefined} />
               </Link>
             )}
           </div>

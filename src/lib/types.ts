@@ -520,3 +520,50 @@ export interface DeviceHistory {
   supplierName: string | null
   events: DeviceEvent[]
 }
+
+// ---------------------------------------------------------------------------
+// Phase 5 — IDEBA CONNECT : commandes multicanales et livraisons
+// ---------------------------------------------------------------------------
+export type OrderStatus = 'new' | 'confirmed' | 'preparing' | 'out_for_delivery' | 'delivered' | 'cancelled'
+export interface OrderSummary {
+  id: string
+  reference: string
+  channel: SalesChannel
+  externalId: string | null
+  status: OrderStatus
+  customerId: string | null
+  contactName: string
+  contactPhone: string | null
+  subtotal: number
+  deliveryFee: number
+  total: number
+  deliveryAddress: string | null
+  deliveryCommune: string | null
+  notes: string | null
+  paidOnline: boolean
+  createdAt: string
+  deliveredAt: string | null
+  cancelReason: string | null
+  itemsCount: number
+  unmatched: number
+  saleId: string | null
+  saleReference: string | null
+  courierName: string | null
+  createdByName: string | null
+}
+export interface OrderItem { id: string; variantId: string | null; description: string; quantity: number; unitPrice: number; sku: string | null; serialNumberId: string | null; imei: string | null; isSerialized: boolean }
+export interface OrderHistory { fromStatus: OrderStatus | null; toStatus: OrderStatus; note: string | null; changedAt: string; changedByName: string | null }
+export interface Delivery { courierName: string | null; courierPhone: string | null; status: string; fee: number; cashCollected: number; scheduledAt: string | null; deliveredAt: string | null; notes: string | null }
+export interface OrderDetail extends OrderSummary { items: OrderItem[]; history: OrderHistory[]; deliveries: Delivery[] }
+export interface NewOrderInput {
+  channel: SalesChannel
+  customerId?: string | null
+  contactName?: string | null
+  contactPhone?: string | null
+  items: { variantId: string; quantity: number; unitPrice?: number }[]
+  deliveryFee: number
+  deliveryAddress?: string | null
+  deliveryCommune?: string | null
+  notes?: string | null
+}
+export interface SyncLogEntry { id: number; provider: string; entity: string; externalId: string | null; direction: string; status: string; message: string | null; createdAt: string }

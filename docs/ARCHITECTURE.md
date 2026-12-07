@@ -101,6 +101,12 @@ Les rôles sont des données (`roles`, `role_permissions`) : la direction peut l
 Anti-doublons : contrainte unique `(org_id, channel, external_id)` sur `orders` et clé d'idempotence dans `integration_sync_log`.
 Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans le navigateur.
 
+Mise en œuvre :
+- `shopify-webhook` (déployée avec `--no-verify-jwt`) vérifie la signature HMAC SHA-256 (`SHOPIFY_WEBHOOK_SECRET`), ne traite que `orders/create` et appelle `ingest_external_order` avec la clé service_role (`IDEBA_ORG_ID`). Le SKU Shopify est associé à la variante IDEBA ; un SKU inconnu laisse la ligne « à associer » et bloque la confirmation. Un renvoi du même webhook est ignoré.
+- `shopify-sync` (JWT avec `settings.manage`) lit `online_availability` (disponible − réservé) et publie les quantités par `inventorySetQuantities` (`SHOPIFY_SHOP`, `SHOPIFY_ADMIN_TOKEN`, `SHOPIFY_LOCATION_ID`). Chaque passage est tracé dans `integration_sync_log`.
+
+Circuit d'une commande (RPC uniquement, écritures directes révoquées) : `create_order` → `confirm_order` (réserve le stock et les IMEI) → `update_order_status` (préparation, puis départ avec livreur ; échec = retour en préparation avec motif) → `deliver_order` (libère les réservations, crée la vente via `create_sale` avec frais de livraison, crée la fiche client si besoin) ; `cancel_order` (motif, libère tout). L'historique `order_status_history` n'est pas modifiable.
+
 ## 6. Achats (Phase 2)
 
 - Une commande (`create_purchase`) n'a aucun effet sur le stock ; seule la réception (`receive_purchase`) crée les mouvements, les IMEI et met à jour le coût moyen pondéré.
@@ -133,3 +139,4 @@ Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans l
 2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
 3. Import Excel/CSV du catalogue.
 4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).
+5. Shopify : renvoyer le statut « expédiée » à Shopify et gérer les remboursements web.

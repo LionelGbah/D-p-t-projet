@@ -4,7 +4,7 @@ import type {
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType, NewProformaInput, Proforma,
-  DeviceHistory, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
+  DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
 } from './types'
 
 /**
@@ -94,6 +94,18 @@ export interface Api {
   /** Restitue l'appareil ; encaisse le montant facturé s'il y en a un */
   deliverServiceTicket(id: string, payment: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string): Promise<{ incomeReference: string | null }>
   deviceHistory(serialNumberId: string): Promise<DeviceHistory>
+
+  // Phase 5 — commandes multicanales et livraisons
+  listOrders(): Promise<OrderSummary[]>
+  getOrder(id: string): Promise<OrderDetail>
+  createOrder(input: NewOrderInput): Promise<{ orderId: string; reference: string }>
+  matchOrderItem(itemId: string, variantId: string): Promise<void>
+  /** Réserve le stock ; serials : ligne → IMEI choisi */
+  confirmOrder(id: string, serials: Record<string, string>, note?: string): Promise<void>
+  updateOrderStatus(id: string, input: { status: OrderStatus; note?: string; courierName?: string; courierPhone?: string }): Promise<void>
+  /** La commande devient une vente (stock, garanties, encaissement) */
+  deliverOrder(id: string, payments: SalePaymentInput[], note?: string): Promise<{ saleId: string; reference: string }>
+  cancelOrder(id: string, reason: string): Promise<void>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

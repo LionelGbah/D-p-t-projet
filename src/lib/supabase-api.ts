@@ -12,6 +12,8 @@ import type {
   VariantStock, AccountTransaction, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
   DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
+  AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
+  TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -459,6 +461,101 @@ export class SupabaseApi implements Api {
         unit_price: l.unitPrice ?? null, warranty: l.warranty ?? null })),
     } })) as Row
     return { proformaId: r.proforma_id, reference: r.reference }
+  }
+
+  // -- Phase 6 : équipe, rapports, paramètres ---------------------------------
+  async updateEmployee(id: string, u: EmployeeUpdate) {
+    unwrap(await this.sb.rpc('update_employee', { p_id: id, p: { job_title: u.jobTitle, phone: u.phone, commission_rate: u.commissionRate, role_id: u.roleId } }))
+  }
+  async teamPerformance(from: Date, to: Date): Promise<TeamMemberPerf[]> {
+    const rows = unwrap(await this.sb.rpc('team_performance', { p_from: from.toISOString(), p_to: to.toISOString() })) as Row[]
+    const n = (v: unknown) => (v == null ? null : Number(v))
+    return rows.map((r) => ({ employeeId: r.employee_id, fullName: r.full_name, jobTitle: r.job_title, status: r.status, commissionRate: Number(r.commission_rate),
+      salesCount: Number(r.sales_count), units: Number(r.units), revenue: Number(r.revenue), margin: n(r.margin), commission: n(r.commission),
+      revenueTarget: n(r.revenue_target), unitsTarget: n(r.units_target), marginTarget: n(r.margin_target) }))
+  }
+  async saveSalesTarget(i: SalesTargetInput) {
+    unwrap(await this.sb.rpc('save_sales_target', { p: { employee_id: i.employeeId, month: i.month, revenue_target: i.revenueTarget,
+      units_target: i.unitsTarget, margin_target: i.marginTarget } }))
+  }
+  async salesReport(from: Date, to: Date): Promise<SalesReport> {
+    const r = unwrap(await this.sb.rpc('sales_report', { p_from: from.toISOString(), p_to: to.toISOString() })) as Row
+    const n = (v: unknown) => (v == null ? null : Number(v))
+    const row = (x: Row) => ({ label: x.label, units: x.units == null ? undefined : Number(x.units), salesCount: x.sales_count == null ? undefined : Number(x.sales_count),
+      revenue: Number(x.revenue), margin: n(x.margin) })
+    const t = r.totals
+    return {
+      totals: { salesCount: Number(t.sales_count), revenue: Number(t.revenue), deliveryFees: Number(t.delivery_fees), discounts: Number(t.discounts),
+        collected: Number(t.collected), units: Number(t.units), margin: n(t.margin), cancelledCount: Number(t.cancelled_count) },
+      byDay: (r.by_day as Row[]).map((d) => ({ day: d.day, salesCount: Number(d.sales_count), revenue: Number(d.revenue), margin: n(d.margin) })),
+      byProduct: (r.by_product as Row[]).map((d) => ({ ...row(d), variantId: d.variant_id, brand: d.brand, categoryName: d.category_name })),
+      byCategory: (r.by_category as Row[]).map(row),
+      bySeller: (r.by_seller as Row[]).map(row),
+      byChannel: (r.by_channel as Row[]).map((d) => ({ ...row({ ...d, label: d.channel }), channel: d.channel })),
+    }
+  }
+  async stockReport(): Promise<StockReportRow[]> {
+    const rows = unwrap(await this.sb.rpc('stock_report')) as Row[]
+    return rows.map((r) => ({ variantId: r.variant_id, sku: r.sku, label: r.label, brand: r.brand, categoryName: r.category_name, condition: r.condition,
+      isSerialized: r.is_serialized, onHand: Number(r.on_hand), reserved: Number(r.reserved), retailValue: Number(r.retail_value),
+      costValue: r.cost_value == null ? null : Number(r.cost_value), lastSaleAt: r.last_sale_at, sold90d: Number(r.sold_90d),
+      lastInAt: r.last_in_at, oldestUnitAt: r.oldest_unit_at }))
+  }
+  async serviceReport(from: Date, to: Date): Promise<ServiceReport> {
+    const r = unwrap(await this.sb.rpc('service_report', { p_from: from.toISOString(), p_to: to.toISOString() })) as Row
+    return { opened: Number(r.opened), openedUnderWarranty: Number(r.opened_under_warranty), returned: Number(r.returned), rejected: Number(r.rejected),
+      openNow: Number(r.open_now), readyNow: Number(r.ready_now), revenue: Number(r.revenue), avgDays: r.avg_days == null ? null : Number(r.avg_days),
+      byType: r.by_type ?? {} }
+  }
+  async getOrgSettings(): Promise<OrgSettings> {
+    const r = unwrap(await this.sb.rpc('get_org_settings')) as Row
+    return { name: r.name, legalName: r.legal_name, phone: r.phone, email: r.email, address: r.address, taxId: r.tax_id, slogan: r.slogan,
+      website: r.website, receiptFooter: r.receipt_footer, maxDiscountPercent: Number(r.max_discount_percent) }
+  }
+  async saveOrgSettings(o: OrgSettings) {
+    unwrap(await this.sb.rpc('save_org_settings', { p: { name: o.name, legal_name: o.legalName, phone: o.phone, email: o.email, address: o.address,
+      tax_id: o.taxId, slogan: o.slogan, website: o.website, receipt_footer: o.receiptFooter, max_discount_percent: o.maxDiscountPercent } }))
+  }
+  async listWarrantyRules(): Promise<WarrantyRule[]> {
+    const rows = unwrap(await this.sb.from('warranty_rules').select('*, category:categories(name)').order('name')) as Row[]
+    return rows.map((r) => ({ id: r.id, name: r.name, categoryId: r.category_id, categoryName: r.category?.name ?? null, condition: r.condition,
+      durationMonths: r.duration_months, warrantyType: r.warranty_type, conditionsText: r.conditions_text, isActive: r.is_active }))
+  }
+  async saveWarrantyRule(r: WarrantyRuleInput) {
+    return unwrap(await this.sb.rpc('save_warranty_rule', { p: { id: r.id ?? null, name: r.name, category_id: r.categoryId, condition: r.condition,
+      duration_months: r.durationMonths, warranty_type: r.warrantyType, conditions_text: r.conditionsText, is_active: r.isActive } })) as string
+  }
+  async listRolesPermissions(): Promise<{ permissions: PermissionInfo[]; roles: RoleDetail[] }> {
+    const r = unwrap(await this.sb.rpc('list_roles_permissions')) as Row
+    return {
+      permissions: (r.permissions as Row[]).map((p) => ({ code: p.code, module: p.module, description: p.description, isSensitive: p.is_sensitive })),
+      roles: (r.roles as Row[]).map((x) => ({ id: x.id, code: x.code, name: x.name, isSystem: x.is_system, members: Number(x.members), permissions: x.permissions })),
+    }
+  }
+  async setRolePermissions(roleId: string, codes: string[]) {
+    unwrap(await this.sb.rpc('set_role_permissions', { p_role_id: roleId, p_codes: codes }))
+  }
+  async createRole(name: string, copyFrom?: string) {
+    return unwrap(await this.sb.rpc('create_role', { p_name: name, p_copy_from: copyFrom ?? null })) as string
+  }
+  async listAudit(opts: { limit?: number; before?: string; table?: string } = {}): Promise<AuditEntry[]> {
+    const rows = unwrap(await this.sb.rpc('list_audit', { p_limit: opts.limit ?? 100, p_before: opts.before ? Number(opts.before) : null, p_table: opts.table ?? null })) as Row[]
+    return rows.map((a) => ({ id: String(a.id), createdAt: a.created_at, action: a.action, tableName: a.table_name, recordId: a.record_id,
+      actorName: a.actor_name, label: a.label, changes: a.changes ?? [] }))
+  }
+  async listSyncLog(): Promise<SyncLogEntry[]> {
+    const rows = unwrap(await this.sb.rpc('list_sync_log', { p_limit: 50 })) as Row[]
+    return rows.map((r) => ({ id: r.id, provider: r.provider, entity: r.entity, externalId: r.external_id, direction: r.direction, status: r.status,
+      message: r.message, createdAt: r.created_at }))
+  }
+  async runShopifySync() {
+    const { data, error } = await this.sb.functions.invoke('shopify-sync', { body: {} })
+    if (error) {
+      const detail = await (error as { context?: Response }).context?.json?.().catch(() => null)
+      throw new Error(detail?.error ?? error.message)
+    }
+    if (data?.error) throw new Error(data.error)
+    return { updated: Number(data?.updated ?? 0), skipped: Array.isArray(data?.missing) ? data.missing.length : 0 }
   }
 
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {

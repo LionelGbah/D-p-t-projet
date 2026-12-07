@@ -567,3 +567,49 @@ export interface NewOrderInput {
   notes?: string | null
 }
 export interface SyncLogEntry { id: number; provider: string; entity: string; externalId: string | null; direction: string; status: string; message: string | null; createdAt: string }
+
+// ---------------------------------------------------------------------------
+// Phase 6 — équipe, rapports, paramètres
+// ---------------------------------------------------------------------------
+export interface TeamMemberPerf {
+  employeeId: string; fullName: string; jobTitle: string; status: string; commissionRate: number
+  salesCount: number; units: number; revenue: number; margin: number | null; commission: number | null
+  revenueTarget: number | null; unitsTarget: number | null; marginTarget: number | null
+}
+export interface SalesTargetInput { employeeId: string; month: string; revenueTarget: number | null; unitsTarget: number | null; marginTarget: number | null }
+export interface EmployeeUpdate { jobTitle?: string; phone?: string; commissionRate?: number; roleId?: string }
+
+export interface ReportRow { label: string; units?: number; salesCount?: number; revenue: number; margin: number | null }
+export interface SalesReport {
+  totals: { salesCount: number; revenue: number; deliveryFees: number; discounts: number; collected: number; units: number; margin: number | null; cancelledCount: number }
+  byDay: { day: string; salesCount: number; revenue: number; margin: number | null }[]
+  byProduct: (ReportRow & { variantId: string; brand: string | null; categoryName: string })[]
+  byCategory: ReportRow[]
+  bySeller: ReportRow[]
+  byChannel: (ReportRow & { channel: SalesChannel })[]
+}
+export interface StockReportRow {
+  variantId: string; sku: string; label: string; brand: string | null; categoryName: string; condition: Condition; isSerialized: boolean
+  onHand: number; reserved: number; retailValue: number; costValue: number | null
+  lastSaleAt: string | null; sold90d: number; lastInAt: string | null; oldestUnitAt: string | null
+}
+export interface ServiceReport {
+  opened: number; openedUnderWarranty: number; returned: number; rejected: number; openNow: number; readyNow: number
+  revenue: number; avgDays: number | null; byType: Record<string, number>
+}
+
+export interface OrgSettings {
+  name: string; legalName: string | null; phone: string | null; email: string | null; address: string | null; taxId: string | null
+  slogan: string | null; website: string | null; receiptFooter: string | null; maxDiscountPercent: number
+}
+export interface WarrantyRule {
+  id: string; name: string; categoryId: string | null; categoryName: string | null; condition: Condition | null
+  durationMonths: number; warrantyType: 'shop' | 'manufacturer+shop' | 'none' | string; conditionsText: string | null; isActive: boolean
+}
+export type WarrantyRuleInput = Omit<WarrantyRule, 'id' | 'categoryName'> & { id?: string }
+export interface PermissionInfo { code: string; module: string; description: string; isSensitive: boolean }
+export interface RoleDetail { id: string; code: string; name: string; isSystem: boolean; members: number; permissions: string[] }
+export interface AuditEntry {
+  id: string; createdAt: string; action: string; tableName: string | null; recordId: string | null; actorName: string | null; label: string | null
+  changes: { field: string; old: unknown; new: unknown }[]
+}

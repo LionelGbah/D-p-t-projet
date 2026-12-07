@@ -4,7 +4,7 @@
  * Sert au prototype et à la formation — jamais à la production.
  */
 import type { Api } from './api'
-import { DEMO_USERS, ROLES } from './roles'
+import { DEMO_USERS, PERMISSION_INFO, ROLES } from './roles'
 import type {
   Category, Condition, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
   FinancialAccount, MovementType, NewProductInput, PaymentMethod, RoleCode, SaleDetail, SaleSummary, SalesChannel, Serial,
@@ -13,6 +13,8 @@ import type {
   AccountTransaction, AccountTxKind, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
   DeviceEvent, DeviceHistory, NewOrderInput, OrderDetail, OrderHistory, OrderStatus, OrderSummary, SalePaymentInput, Delivery, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, ServiceTicketEvent, TicketStatus, UpdateServiceTicketInput,
+  AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
+  TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 import { money } from './format'
@@ -33,7 +35,10 @@ interface DExpense { id: string; reference: string; amount: number; date: string
   method: PaymentMethod; accountId: string; receipt: string | null; status: 'recorded' | 'cancelled'; cancellationReason: string | null; createdAt: string }
 interface DOtherIncome { id: string; reference: string; label: string; amount: number; receivedAt: string; accountId: string }
 interface DFollowup { id: string; customerId: string; kind: FollowupKind; channel: FollowupChannel; offer: string | null; message: string | null; createdAt: string; createdBy: string }
-interface DWarrantyRule { categorySlug: string | null; condition: Condition | null; months: number; type: string; conditions: string }
+interface DWarrantyRule { id?: string; name?: string; isActive?: boolean; categorySlug: string | null; condition: Condition | null; months: number; type: string; conditions: string }
+interface DTarget { employeeId: string; month: string; revenueTarget: number | null; unitsTarget: number | null; marginTarget: number | null }
+interface DAudit { id: number; createdAt: string; action: string; tableName: string; recordId: string | null; actor: string; label: string | null; changes: { field: string; old: unknown; new: unknown }[] }
+interface DCustomRole { id: string; name: string; permissions: string[] }
 
 interface DTicket extends Omit<ServiceTicket, 'imei' | 'serialNumber' | 'deviceName' | 'saleReference' | 'warrantyNumber' | 'warrantyExpiresAt' | 'assignedToName' | 'createdByName'> {
   deviceDescription: string | null; warrantyId: string | null; createdBy: string; serialPrevStatus: SerialStatus | null
@@ -73,6 +78,11 @@ interface DemoDb {
   purchases: DPurchase[]
   counters: Record<string, number>
   settings: { maxDiscountPercent: number }
+  targets?: DTarget[]
+  audit?: DAudit[]
+  rolePerms?: Partial<Record<RoleCode, string[]>>
+  customRoles?: DCustomRole[]
+  org?: Omit<OrgSettings, 'maxDiscountPercent'>
 }
 
 const STORAGE_KEY = 'ideba-os-demo-v3' // v3 : finances et relances clients (Phase 3)
@@ -95,6 +105,7 @@ export class DemoApi implements Api {
     this.db.proformas ??= []
     if (!this.db.tickets) { this.db.tickets = []; seedService(this) }
     if (!this.db.orders) { this.db.orders = []; seedOrders(this) }
+    if (!this.db.targets) seedTeam(this.db)
     this.save()
   }
 
@@ -107,13 +118,13 @@ export class DemoApi implements Api {
     return `${k}-${String(this.db.counters[k]).padStart(6, '0')}`
   }
   /** Réinitialise les données de démonstration */
-  reset() { this.db = seed(); this.save() }
+  reset() { this.db = seed(); seedTeam(this.db); this.save() }
 
   // -- Authentification ------------------------------------------------------
   async signIn(): Promise<Session> { throw new BusinessError('Mode démo : choisissez un profil ci-dessous.') }
   async demoSignIn(role: RoleCode) {
     this.session = { userId: `demo-${role}`, fullName: DEMO_USERS[role], role, roleName: ROLES[role].name,
-      permissions: ROLES[role].permissions, storeName: 'Boutique Treichville' }
+      permissions: [...(this.db.rolePerms?.[role] ?? ROLES[role].permissions)], storeName: 'Boutique Treichville' }
     localStorage.setItem(SESSION_KEY, role)
     return delay(this.session)
   }
@@ -177,6 +188,7 @@ export class DemoApi implements Api {
   async updateVariantPrice(variantId: string, salePrice: number, promoPrice: number | null) {
     this.require('products.manage')
     const v = this.db.variants.find((x) => x.id === variantId)!
+    this.logAudit('UPDATE', 'product_variants', v.id, v.sku, this.diff({ salePrice: v.salePrice, promoPrice: v.promoPrice }, { salePrice, promoPrice }))
     v.salePrice = salePrice; v.promoPrice = promoPrice; this.save()
   }
 
@@ -292,7 +304,7 @@ export class DemoApi implements Api {
     const v = this.db.variants.find((x) => x.id === variantId)!
     const p = this.db.products.find((x) => x.id === v.productId)!
     const slug = this.db.categories.find((c) => c.id === p.categoryId)!.slug
-    const rules = this.db.warrantyRules.filter((r) => (r.categorySlug == null || r.categorySlug === slug) && (r.condition == null || r.condition === v.condition))
+    const rules = this.db.warrantyRules.filter((r) => r.isActive !== false && (r.categorySlug == null || r.categorySlug === slug) && (r.condition == null || r.condition === v.condition))
     rules.sort((a, b) => Number(b.categorySlug != null && b.condition != null) - Number(a.categorySlug != null && a.condition != null)
       || Number(b.categorySlug != null) - Number(a.categorySlug != null) || Number(b.condition != null) - Number(a.condition != null))
     const r = rules[0]
@@ -395,6 +407,7 @@ export class DemoApi implements Api {
     s.amountPaid = 0
     for (const w of this.db.warranties.filter((x) => x.saleId === id)) w.status = 'void'
     s.status = 'cancelled'; s.cancellationReason = reason
+    this.logAudit('sale.cancel', 'sales', s.id, s.reference, [{ field: 'motif', old: null, new: reason }])
     this.save()
   }
 
@@ -544,7 +557,8 @@ export class DemoApi implements Api {
     const e = this.db.expenses.find((x) => x.id === id)
     if (!e || e.status !== 'recorded') throw new BusinessError('Dépense introuvable ou déjà annulée')
     this.addTx(e.accountId, 'expense_reversal', e.amount, new Date().toISOString(), `Annulation : ${reason}`, e.reference)
-    e.status = 'cancelled'; e.cancellationReason = reason; this.save()
+    e.status = 'cancelled'; e.cancellationReason = reason
+    this.logAudit('expense.cancel', 'expenses', e.id, e.reference, [{ field: 'motif', old: null, new: reason }]); this.save()
   }
 
   async receiptUrl(path: string) {
@@ -982,7 +996,10 @@ export class DemoApi implements Api {
 
   // -- Équipe ------------------------------------------------------------------
   async listEmployees() { this.require('employees.view'); return delay(this.db.employees) }
-  async listRoles(): Promise<Role[]> { return delay((Object.keys(ROLES) as RoleCode[]).map((r) => ({ id: r, code: r, name: ROLES[r].name }))) }
+  async listRoles(): Promise<Role[]> {
+    return delay([...(Object.keys(ROLES) as RoleCode[]).map((r) => ({ id: r, code: r, name: ROLES[r].name })),
+      ...(this.db.customRoles ?? []).map((r) => ({ id: r.id, code: 'custom', name: r.name }))])
+  }
   async inviteEmployee(i: InviteEmployeeInput) {
     this.require('employees.manage')
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(i.email)) throw new BusinessError('Adresse e-mail invalide')
@@ -990,7 +1007,8 @@ export class DemoApi implements Api {
     if (i.roleId === 'admin' && !this.can('settings.roles')) throw new BusinessError('Seule la direction peut créer un compte Directeur')
     // Mode démo : aucun e-mail n'est envoyé ; le compte apparaît dans la liste.
     this.db.employees.push({ id: uid(), profileId: `invite-${uid()}`, fullName: i.fullName, phone: i.phone ?? null, jobTitle: i.jobTitle,
-      hiredAt: i.hiredAt ?? null, status: 'active', roleName: ROLES[i.roleId as RoleCode]?.name ?? null, commissionRate: i.commissionRate })
+      hiredAt: i.hiredAt ?? null, status: 'active', roleName: ROLES[i.roleId as RoleCode]?.name ?? this.db.customRoles?.find((r) => r.id === i.roleId)?.name ?? null,
+      commissionRate: i.commissionRate, roleId: i.roleId } as Employee)
     this.save()
   }
   async setEmployeeActive(employeeId: string, active: boolean) {
@@ -998,6 +1016,266 @@ export class DemoApi implements Api {
     const e = this.db.employees.find((x) => x.id === employeeId)!
     if (e.profileId === this.session?.userId) throw new BusinessError('Vous ne pouvez pas suspendre votre propre compte')
     e.status = active ? 'active' : 'suspended'; this.save()
+  }
+
+  // -- Phase 6 : équipe, rapports, paramètres ---------------------------------
+  private logAudit(action: string, tableName: string, recordId: string | null, label: string | null, changes: DAudit['changes'] = []) {
+    const a = (this.db.audit ??= [])
+    a.push({ id: (a[a.length - 1]?.id ?? 0) + 1, createdAt: new Date().toISOString(), action, tableName, recordId, actor: this.session?.userId ?? 'system', label, changes })
+  }
+  private diff<T extends object>(before: T, after: T) {
+    return (Object.keys(after) as (keyof T)[]).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+      .map((k) => ({ field: String(k), old: before[k] as unknown, new: after[k] as unknown }))
+  }
+  private nameOf(userId: string | null | undefined) {
+    if (!userId) return null
+    return this.db.employees.find((e) => e.profileId === userId)?.fullName ?? DEMO_USERS[userId.replace('demo-', '') as RoleCode] ?? null
+  }
+  private roleIdOf(e: Employee) {
+    const x = e as Employee & { roleId?: string }
+    if (x.roleId) return x.roleId
+    if (e.profileId?.startsWith('demo-')) return e.profileId.slice(5)
+    return (Object.keys(ROLES) as RoleCode[]).find((r) => ROLES[r].name === e.roleName) ?? null
+  }
+  private permsOf(roleId: string) {
+    return this.db.rolePerms?.[roleId as RoleCode] ?? (ROLES[roleId as RoleCode]?.permissions as readonly string[] | undefined)
+      ?? this.db.customRoles?.find((r) => r.id === roleId)?.permissions ?? []
+  }
+
+  async updateEmployee(id: string, u: EmployeeUpdate) {
+    this.require('employees.manage')
+    const e = this.db.employees.find((x) => x.id === id) as (Employee & { roleId?: string }) | undefined
+    if (!e) throw new BusinessError('Employé introuvable')
+    const before = { jobTitle: e.jobTitle, phone: e.phone, commissionRate: e.commissionRate, roleName: e.roleName }
+    if (u.commissionRate != null && (u.commissionRate < 0 || u.commissionRate > 100)) throw new BusinessError('Taux de commission entre 0 et 100 %')
+    if (u.roleId && u.roleId !== this.roleIdOf(e)) {
+      this.require('settings.roles')
+      const admins = this.db.employees.filter((x) => x.status === 'active' && this.roleIdOf(x) === 'admin')
+      if (this.roleIdOf(e) === 'admin' && admins.length <= 1) throw new BusinessError('Il doit rester au moins un administrateur actif')
+      if (e.profileId?.startsWith('demo-')) throw new BusinessError('Mode démo : le rôle des profils de démonstration ne change pas (utilisez un employé invité)')
+      e.roleId = u.roleId
+      e.roleName = ROLES[u.roleId as RoleCode]?.name ?? this.db.customRoles?.find((r) => r.id === u.roleId)?.name ?? e.roleName
+    }
+    if (u.jobTitle?.trim()) e.jobTitle = u.jobTitle.trim()
+    if (u.phone?.trim()) e.phone = u.phone.trim()
+    if (u.commissionRate != null) e.commissionRate = u.commissionRate
+    this.logAudit('UPDATE', 'employees', e.id, e.fullName, this.diff(before, { jobTitle: e.jobTitle, phone: e.phone, commissionRate: e.commissionRate, roleName: e.roleName }))
+    this.save(); await delay(null)
+  }
+
+  async teamPerformance(from: Date, to: Date): Promise<TeamMemberPerf[]> {
+    this.require('employees.view')
+    const mgr = this.can('employees.manage')
+    const f = from.toISOString(), t = to.toISOString()
+    const monthKeys = new Set<string>()
+    for (const d = new Date(from.getFullYear(), from.getMonth(), 1); d < to; d.setMonth(d.getMonth() + 1)) monthKeys.add(localDay(d).slice(0, 7))
+    const rows = this.db.employees.filter((e) => e.profileId).map((e) => {
+      const sales = this.db.sales.filter((s) => s.status === 'confirmed' && s.sellerId === e.profileId && s.soldAt >= f && s.soldAt < t)
+      const items = sales.flatMap((s) => s.items)
+      const revenue = items.reduce((a, i) => a + i.quantity * i.unitPrice - i.discount, 0)
+      const margin = items.reduce((a, i) => a + i.quantity * i.unitPrice - i.discount - i.quantity * i.unitCost, 0)
+      const tg = (this.db.targets ?? []).filter((x) => x.employeeId === e.id && monthKeys.has(x.month.slice(0, 7)))
+      const sum = (k: 'revenueTarget' | 'unitsTarget' | 'marginTarget') => (tg.some((x) => x[k] != null) ? tg.reduce((a, x) => a + (x[k] ?? 0), 0) : null)
+      return { employeeId: e.id, fullName: e.fullName, jobTitle: e.jobTitle, status: e.status, commissionRate: e.commissionRate,
+        salesCount: sales.length, units: items.reduce((a, i) => a + i.quantity, 0), revenue,
+        margin: mgr ? margin : null, commission: mgr ? Math.round(margin * e.commissionRate / 100) : null,
+        revenueTarget: sum('revenueTarget'), unitsTarget: sum('unitsTarget'), marginTarget: mgr ? sum('marginTarget') : null }
+    }).filter((r) => r.status === 'active' || r.salesCount > 0)
+    return delay(rows.sort((a, b) => b.revenue - a.revenue || a.fullName.localeCompare(b.fullName)))
+  }
+
+  async saveSalesTarget(i: SalesTargetInput) {
+    this.require('employees.manage')
+    if (!this.db.employees.some((e) => e.id === i.employeeId)) throw new BusinessError('Employé introuvable')
+    if ([i.revenueTarget, i.unitsTarget, i.marginTarget].some((x) => x != null && x < 0)) throw new BusinessError('Un objectif ne peut pas être négatif')
+    const month = i.month.slice(0, 7) + '-01'
+    const list = (this.db.targets ??= [])
+    const k = list.findIndex((x) => x.employeeId === i.employeeId && x.month === month)
+    const empty = i.revenueTarget == null && i.unitsTarget == null && i.marginTarget == null
+    const before = k >= 0 ? { ...list[k] } : null
+    if (empty) { if (k >= 0) list.splice(k, 1) }
+    else if (k >= 0) Object.assign(list[k], { revenueTarget: i.revenueTarget, unitsTarget: i.unitsTarget, marginTarget: i.marginTarget })
+    else list.push({ employeeId: i.employeeId, month, revenueTarget: i.revenueTarget, unitsTarget: i.unitsTarget, marginTarget: i.marginTarget })
+    const name = this.db.employees.find((e) => e.id === i.employeeId)!.fullName
+    this.logAudit(empty ? 'DELETE' : before ? 'UPDATE' : 'INSERT', 'sales_targets', i.employeeId, `${name} — ${month.slice(0, 7)}`,
+      before && !empty ? this.diff({ revenueTarget: before.revenueTarget, unitsTarget: before.unitsTarget, marginTarget: before.marginTarget },
+        { revenueTarget: i.revenueTarget, unitsTarget: i.unitsTarget, marginTarget: i.marginTarget }) : [])
+    this.save(); await delay(null)
+  }
+
+  private itemLabel(variantId: string) {
+    const v = this.db.variants.find((x) => x.id === variantId)!
+    const p = this.db.products.find((x) => x.id === v.productId)!
+    return { label: [p.name, v.storage, v.color].filter(Boolean).join(' · '), brand: p.brand, categoryName: this.db.categories.find((c) => c.id === p.categoryId)!.name }
+  }
+
+  async salesReport(from: Date, to: Date): Promise<SalesReport> {
+    this.require('reports.sales')
+    const fin = this.can('reports.finance')
+    const f = from.toISOString(), t = to.toISOString()
+    const inRange = this.db.sales.filter((s) => s.soldAt >= f && s.soldAt < t)
+    const sales = inRange.filter((s) => s.status === 'confirmed')
+    const m = (x: number) => (fin ? x : null)
+    const saleMargin = (s: DSale) => s.total - s.deliveryFee - s.cogs
+    const group = <K extends string>(keys: { key: K; revenue: number; margin: number; units?: number; count?: number }[]) => {
+      const g = new Map<K, { revenue: number; margin: number; units: number; count: number }>()
+      for (const x of keys) {
+        const c = g.get(x.key) ?? { revenue: 0, margin: 0, units: 0, count: 0 }
+        c.revenue += x.revenue; c.margin += x.margin; c.units += x.units ?? 0; c.count += x.count ?? 0; g.set(x.key, c)
+      }
+      return [...g.entries()].sort((a, b) => b[1].revenue - a[1].revenue)
+    }
+    const items = sales.flatMap((s) => s.items.map((i) => ({ ...i, ...this.itemLabel(i.variantId), lineTotal: i.quantity * i.unitPrice - i.discount })))
+    return delay({
+      totals: { salesCount: sales.length, revenue: sales.reduce((a, s) => a + s.total, 0), deliveryFees: sales.reduce((a, s) => a + s.deliveryFee, 0),
+        discounts: sales.reduce((a, s) => a + s.discountTotal, 0), collected: sales.reduce((a, s) => a + s.amountPaid, 0),
+        units: items.reduce((a, i) => a + i.quantity, 0), margin: m(sales.reduce((a, s) => a + saleMargin(s), 0)),
+        cancelledCount: inRange.filter((s) => s.status === 'cancelled').length },
+      byDay: group(sales.map((s) => ({ key: localDay(new Date(s.soldAt)), revenue: s.total, margin: saleMargin(s), count: 1 })))
+        .map(([day, c]) => ({ day, salesCount: c.count, revenue: c.revenue, margin: m(c.margin) })).sort((a, b) => a.day.localeCompare(b.day)),
+      byProduct: group(items.map((i) => ({ key: i.variantId, revenue: i.lineTotal, margin: i.lineTotal - i.quantity * i.unitCost, units: i.quantity })))
+        .map(([variantId, c]) => ({ variantId, ...this.itemLabel(variantId), units: c.units, revenue: c.revenue, margin: m(c.margin) })),
+      byCategory: group(items.map((i) => ({ key: i.categoryName, revenue: i.lineTotal, margin: i.lineTotal - i.quantity * i.unitCost, units: i.quantity })))
+        .map(([label, c]) => ({ label, units: c.units, revenue: c.revenue, margin: m(c.margin) })),
+      bySeller: group(sales.map((s) => ({ key: this.nameOf(s.sellerId) ?? '—', revenue: s.total, margin: saleMargin(s), count: 1 })))
+        .map(([label, c]) => ({ label, salesCount: c.count, revenue: c.revenue, margin: m(c.margin) })),
+      byChannel: group(sales.map((s) => ({ key: s.channel, revenue: s.total, margin: saleMargin(s), count: 1 })))
+        .map(([channel, c]) => ({ label: channel, channel, salesCount: c.count, revenue: c.revenue, margin: m(c.margin) })),
+    })
+  }
+
+  async stockReport(): Promise<StockReportRow[]> {
+    if (!this.can('reports.sales') && !this.can('stock.view')) this.require('reports.sales')
+    const cost = this.can('products.cost.view')
+    const variants = await this.listVariants()
+    const since90 = new Date(Date.now() - 90 * 86_400_000).toISOString()
+    const rows = variants.map((v) => {
+      const sold = this.db.sales.filter((s) => s.status === 'confirmed').flatMap((s) => s.items.filter((i) => i.variantId === v.variantId).map((i) => ({ at: s.soldAt, q: i.quantity })))
+      const ins = this.db.movements.filter((mv) => mv.variantId === v.variantId && mv.quantity > 0).map((mv) => mv.occurredAt).sort()
+      const serials = this.db.serials.filter((x) => x.variantId === v.variantId && (x.status === 'available' || x.status === 'reserved')).map((x) => x.receivedAt).sort()
+      const dv = this.db.variants.find((x) => x.id === v.variantId)!
+      return { variantId: v.variantId, sku: v.sku, label: [v.productName, v.storage, v.color].filter(Boolean).join(' · '), brand: v.brand, categoryName: v.categoryName,
+        condition: v.condition, isSerialized: v.isSerialized, onHand: v.onHand, reserved: v.reserved, retailValue: v.onHand * (v.promoPrice ?? v.salePrice),
+        costValue: cost ? v.onHand * dv.costPrice : null, lastSaleAt: sold.map((x) => x.at).sort().pop() ?? null,
+        sold90d: sold.filter((x) => x.at >= since90).reduce((a, x) => a + x.q, 0), lastInAt: ins[ins.length - 1] ?? null,
+        oldestUnitAt: v.isSerialized ? serials[0] ?? null : ins[ins.length - 1] ?? null }
+    })
+    return rows.sort((a, b) => a.categoryName.localeCompare(b.categoryName) || a.label.localeCompare(b.label))
+  }
+
+  async serviceReport(from: Date, to: Date): Promise<ServiceReport> {
+    this.require('service.view')
+    const f = from.toISOString(), t = to.toISOString()
+    const tk = this.db.tickets
+    const opened = tk.filter((x) => x.receivedAt >= f && x.receivedAt < t)
+    const returned = tk.filter((x) => x.status === 'returned' && x.returnedAt && x.returnedAt >= f && x.returnedAt < t)
+    const byType: Record<string, number> = {}
+    for (const x of opened) byType[x.ticketType] = (byType[x.ticketType] ?? 0) + 1
+    return delay({ opened: opened.length, openedUnderWarranty: opened.filter((x) => x.underWarranty).length, returned: returned.length,
+      rejected: tk.filter((x) => x.status === 'rejected' && x.updatedAt >= f && x.updatedAt < t).length,
+      openNow: tk.filter((x) => !['returned', 'rejected', 'closed'].includes(x.status)).length, readyNow: tk.filter((x) => x.status === 'ready').length,
+      revenue: returned.reduce((a, x) => a + x.amountPaid, 0),
+      avgDays: returned.length ? Math.round(returned.reduce((a, x) => a + (new Date(x.returnedAt!).getTime() - new Date(x.receivedAt).getTime()) / 86_400_000, 0) / returned.length * 10) / 10 : null,
+      byType })
+  }
+
+  async getOrgSettings(): Promise<OrgSettings> {
+    return delay({ ...DEFAULT_ORG, ...this.db.org, maxDiscountPercent: this.db.settings.maxDiscountPercent })
+  }
+  async saveOrgSettings(o: OrgSettings) {
+    this.require('settings.manage')
+    if (!o.name.trim()) throw new BusinessError('Nom commercial obligatoire')
+    if (o.maxDiscountPercent < 0 || o.maxDiscountPercent > 100) throw new BusinessError('Remise maximale entre 0 et 100 %')
+    const before = { ...DEFAULT_ORG, ...this.db.org, maxDiscountPercent: this.db.settings.maxDiscountPercent }
+    const { maxDiscountPercent, ...org } = o
+    const clean = Object.fromEntries(Object.entries(org).map(([k, v]) => [k, typeof v === 'string' ? v.trim() || null : v])) as typeof org
+    this.db.org = { ...clean, name: o.name.trim() }
+    this.db.settings.maxDiscountPercent = maxDiscountPercent
+    this.logAudit('UPDATE', 'organizations', 'org', o.name, this.diff(before, { ...this.db.org, maxDiscountPercent }))
+    this.save(); await delay(null)
+  }
+
+  async listWarrantyRules(): Promise<WarrantyRule[]> {
+    return delay(this.db.warrantyRules.map((r) => {
+      const c = r.categorySlug ? this.db.categories.find((x) => x.slug === r.categorySlug) : null
+      return { id: r.id!, name: r.name!, categoryId: c?.id ?? null, categoryName: c?.name ?? null, condition: r.condition, durationMonths: r.months,
+        warrantyType: r.type, conditionsText: r.conditions, isActive: r.isActive !== false }
+    }).sort((a, b) => a.name.localeCompare(b.name)))
+  }
+  async saveWarrantyRule(r: WarrantyRuleInput) {
+    this.require('settings.warranties')
+    if (!r.name.trim()) throw new BusinessError('Nom de la règle obligatoire')
+    if (!(r.durationMonths >= 0 && r.durationMonths <= 60)) throw new BusinessError('Durée de garantie entre 0 et 60 mois')
+    const slug = r.categoryId ? this.db.categories.find((c) => c.id === r.categoryId)?.slug ?? null : null
+    const next: DWarrantyRule = { id: r.id ?? uid(), name: r.name.trim(), isActive: r.isActive, categorySlug: slug, condition: r.condition,
+      months: r.durationMonths, type: r.warrantyType, conditions: r.conditionsText?.trim() ?? '' }
+    const k = this.db.warrantyRules.findIndex((x) => x.id === r.id)
+    if (k >= 0) {
+      const b = this.db.warrantyRules[k]
+      this.logAudit('UPDATE', 'warranty_rules', next.id!, next.name!, this.diff({ name: b.name, months: b.months, type: b.type, condition: b.condition, categorySlug: b.categorySlug, isActive: b.isActive !== false, conditions: b.conditions },
+        { name: next.name, months: next.months, type: next.type, condition: next.condition, categorySlug: next.categorySlug, isActive: next.isActive !== false, conditions: next.conditions }))
+      this.db.warrantyRules[k] = next
+    } else {
+      this.db.warrantyRules.push(next)
+      this.logAudit('INSERT', 'warranty_rules', next.id!, next.name!)
+    }
+    this.save()
+    return delay(next.id!)
+  }
+
+  async listRolesPermissions(): Promise<{ permissions: PermissionInfo[]; roles: RoleDetail[] }> {
+    this.require('settings.roles')
+    const members = (id: string) => this.db.employees.filter((e) => e.status === 'active' && this.roleIdOf(e) === id).length
+    const roles: RoleDetail[] = [
+      ...(Object.keys(ROLES) as RoleCode[]).map((r) => ({ id: r, code: r, name: ROLES[r].name, isSystem: true, members: members(r), permissions: [...this.permsOf(r)].sort() })),
+      ...(this.db.customRoles ?? []).map((r) => ({ id: r.id, code: 'custom', name: r.name, isSystem: false, members: members(r.id), permissions: [...r.permissions].sort() })),
+    ]
+    return delay({ permissions: PERMISSION_INFO, roles })
+  }
+  async setRolePermissions(roleId: string, codes: string[]) {
+    this.require('settings.roles')
+    if (roleId === 'admin') throw new BusinessError('Le rôle Administrateur / Directeur conserve toutes les autorisations')
+    const unknown = codes.find((c) => !PERMISSION_INFO.some((p) => p.code === c))
+    if (unknown) throw new BusinessError(`Autorisation inconnue : ${unknown}`)
+    const old = [...this.permsOf(roleId)].sort()
+    const next = [...new Set(codes)].sort()
+    const custom = this.db.customRoles?.find((r) => r.id === roleId)
+    if (custom) custom.permissions = next
+    else if (ROLES[roleId as RoleCode]) (this.db.rolePerms ??= {})[roleId as RoleCode] = next
+    else throw new BusinessError('Rôle introuvable')
+    const name = custom?.name ?? ROLES[roleId as RoleCode].name
+    this.logAudit('role.permissions', 'roles', roleId, name, [{ field: 'permissions', old, new: next }])
+    this.save(); await delay(null)
+  }
+  async createRole(name: string, copyFrom?: string) {
+    this.require('settings.roles')
+    if (!name.trim()) throw new BusinessError('Nom du rôle obligatoire')
+    const all = [...Object.values(ROLES).map((r) => r.name), ...(this.db.customRoles ?? []).map((r) => r.name)]
+    if (all.some((n) => n.toLowerCase() === name.trim().toLowerCase())) throw new BusinessError('Un rôle porte déjà ce nom')
+    const r: DCustomRole = { id: uid(), name: name.trim(), permissions: copyFrom ? [...this.permsOf(copyFrom)] : [] }
+    ;(this.db.customRoles ??= []).push(r)
+    this.logAudit('INSERT', 'roles', r.id, r.name)
+    this.save()
+    return delay(r.id)
+  }
+
+  async listAudit(opts: { limit?: number; before?: string; table?: string } = {}): Promise<AuditEntry[]> {
+    this.require('audit.view')
+    const before = opts.before ? Number(opts.before) : Infinity
+    const rows = (this.db.audit ?? []).filter((a) => a.id < before && (!opts.table || a.tableName === opts.table))
+      .sort((a, b) => b.id - a.id).slice(0, opts.limit ?? 100)
+    return delay(rows.map((a) => ({ id: String(a.id), createdAt: a.createdAt, action: a.action, tableName: a.tableName, recordId: a.recordId,
+      actorName: this.nameOf(a.actor) ?? (a.actor === 'system' ? 'Système' : null), label: a.label, changes: a.changes })))
+  }
+  async listSyncLog(): Promise<SyncLogEntry[]> {
+    this.require('settings.manage')
+    const web = this.db.orders.filter((o) => o.channel === 'website').map((o, k) => ({ id: k + 1, provider: 'shopify', entity: 'order', externalId: o.notes ?? o.reference,
+      direction: 'pull', status: 'success', message: `Commande ${o.reference} importée`, createdAt: o.createdAt }))
+    return delay(web.sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  }
+  async runShopifySync(): Promise<{ updated: number; skipped: number }> {
+    this.require('settings.manage')
+    throw new BusinessError('Mode démonstration : la synchronisation Shopify n\'est disponible qu\'avec Supabase et les secrets Shopify configurés.')
   }
 
   async searchDevice(q: string): Promise<DeviceSearchResult[]> {
@@ -1709,4 +1987,40 @@ function seedOrders(api: DemoApi) {
     api.seedWebOrder('5843219001', 'Aïcha Diallo', '0748123456', 'Treichville', 1500,
       [{ sku: accessory.sku, title: 'Accessoire (idebatech.com)', quantity: 1, price: price(accessory) }, { sku: 'COQ-IP15-NOIR', title: 'Coque silicone iPhone 15 — Noir', quantity: 1, price: 7000 }], hours(1.5))
   }
+}
+
+const DEFAULT_ORG: Omit<OrgSettings, 'maxDiscountPercent'> = {
+  name: 'IDEBA TECH', legalName: null, phone: '+225 07 00 00 00 00', email: null, address: 'Treichville, Abidjan',
+  taxId: null, slogan: "L'innovation à votre portée.", website: 'https://idebatech.com', receiptFooter: 'Merci pour votre confiance — IDEBA TECH',
+}
+
+/** Phase 6 : règles de garantie nommées, objectifs du mois, journal d'audit initial. */
+function seedTeam(db: DemoDb) {
+  const names: Record<string, string> = { iphone: 'iPhone', ordinateurs: 'Ordinateurs' }
+  const cond: Record<string, string> = { new: 'neuf scellé', like_new: 'quasi neuf', used: 'seconde main' }
+  for (const r of db.warrantyRules) {
+    r.id ??= uid(); r.isActive ??= true
+    r.name ??= r.categorySlug ? [names[r.categorySlug] ?? r.categorySlug, r.condition ? cond[r.condition] : null].filter(Boolean).join(' ') : 'Défaut — autres produits'
+  }
+  db.org ??= { ...DEFAULT_ORG }
+  const month = localDay(new Date()).slice(0, 7) + '-01'
+  const prev = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return localDay(d) })()
+  const goal: Partial<Record<RoleCode, [number, number]>> = { admin: [6_000_000, 8], sales_lead: [12_000_000, 18], cashier: [8_000_000, 14] }
+  db.targets = []
+  for (const e of db.employees) {
+    const g = goal[e.profileId?.replace('demo-', '') as RoleCode]
+    if (!g) continue
+    db.targets.push({ employeeId: e.id, month, revenueTarget: g[0], unitsTarget: g[1], marginTarget: Math.round(g[0] * 0.12) })
+    db.targets.push({ employeeId: e.id, month: prev, revenueTarget: g[0], unitsTarget: g[1], marginTarget: Math.round(g[0] * 0.12) })
+  }
+  const audit: DAudit[] = []
+  const push = (createdAt: string, action: string, tableName: string, recordId: string | null, label: string | null, actor = 'demo-admin', changes: DAudit['changes'] = []) =>
+    audit.push({ id: 0, createdAt, action, tableName, recordId, actor, label, changes })
+  for (const s of db.sales.filter((x) => x.status === 'cancelled')) push(s.soldAt, 'sale.cancel', 'sales', s.id, s.reference, 'demo-admin', [{ field: 'motif', old: null, new: s.cancellationReason }])
+  for (const x of db.expenses.filter((e) => e.status === 'cancelled')) push(x.date, 'expense.cancel', 'expenses', x.id, x.reference, 'demo-accountant')
+  const first = db.sales.map((x) => x.soldAt).sort()[0] ?? new Date().toISOString()
+  push(first, 'UPDATE', 'settings', 'sales.max_discount_percent', 'sales.max_discount_percent', 'demo-admin', [{ field: 'value', old: 5, new: 0 }])
+  for (const e of db.employees.filter((x) => x.commissionRate > 0)) push(first, 'UPDATE', 'employees', e.id, e.fullName, 'demo-admin', [{ field: 'commission_rate', old: 0, new: e.commissionRate }])
+  audit.sort((a, b) => a.createdAt.localeCompare(b.createdAt)).forEach((a, k) => { a.id = k + 1 })
+  db.audit = audit
 }

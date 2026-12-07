@@ -6,8 +6,9 @@ import Customers from './pages/Customers'
 import Dashboard from './pages/Dashboard'
 import Finance from './pages/Finance'
 import Login from './pages/Login'
-import Planned from './pages/Planned'
 import Orders from './pages/Orders'
+import Reports from './pages/Reports'
+import Settings from './pages/Settings'
 import POS from './pages/POS'
 import Products from './pages/Products'
 import Purchases from './pages/Purchases'
@@ -39,11 +40,10 @@ export default function App() {
         <Route path="achats" element={<Guard perm={perm('/achats')}><Purchases /></Guard>} />
         <Route path="finances" element={<Guard perm={perm('/finances')}><Finance /></Guard>} />
         <Route path="equipe" element={<Guard perm={perm('/equipe')}><Team /></Guard>} />
+        <Route path="rapports" element={<Guard perm={perm('/rapports')}><Reports /></Guard>} />
+        <Route path="parametres" element={<Guard perm={perm('/parametres')}><Settings /></Guard>} />
         <Route path="commandes" element={<Guard perm={perm('/commandes')}><Orders /></Guard>} />
         <Route path="garanties" element={<Guard perm={perm('/garanties')}><Warranties /></Guard>} />
-        {NAV.filter((n) => n.phase).map((n) => (
-          <Route key={n.to} path={n.to.slice(1)} element={<Guard perm={n.perm}><Planned item={n} /></Guard>} />
-        ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>

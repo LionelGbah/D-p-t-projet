@@ -133,7 +133,17 @@ Circuit d'une commande (RPC uniquement, écritures directes révoquées) : `crea
 - Restitution : paiement intégral obligatoire (pas de crédit SAV, permission `payments.collect`), enregistré en « autre revenu » (`other_incomes`) et en trésorerie : il apparaît donc dans le résultat net du rapport financier. Le coût des pièces est une information interne ; les achats de pièces restent des dépenses.
 - `device_history(serial)` : mouvements de stock (réception, vente au client, annulation…), garanties et étapes SAV (ces dernières seulement avec `service.view`).
 
-## 9. Prochaines étapes techniques
+## 9. Équipe, rapports et paramètres (Phase 6)
+
+- Objectifs : `save_sales_target` (un objectif par employé et par mois, CA / articles / marge ; tout vide = suppression). Écriture directe révoquée, chaque changement audité.
+- `team_performance(from, to)` : ventes, articles, CA articles par vendeur et objectifs du ou des mois couverts ; marge et commission seulement avec `employees.manage` (commission = taux × marge des articles, décision DG).
+- Rapports : `sales_report` (jour, article, catégorie, vendeur, canal ; marges seulement avec `reports.finance`), `stock_report` (valeur de vente, valeur au coût avec `products.cost.view`, vendu 90 j, dernière vente, ancienneté de la plus vieille unité ; « dormant » = rien vendu depuis 60 jours), `service_report`. Exports CSV (séparateur `;`, BOM UTF-8 pour Excel) avec `reports.export`, impression PDF par le navigateur.
+- Paramètres : `get_org_settings` (lisible par tous pour les reçus) / `save_org_settings` (`settings.manage`, remise maximale bornée 0–100 %, décision DG = 0 %).
+- Garanties : `save_warranty_rule` (`settings.warranties`, durée 0–60 mois) ; les garanties déjà délivrées ne changent pas.
+- Rôles : `list_roles_permissions`, `set_role_permissions` (`settings.roles`, rôle `admin` intouchable), `create_role` (copie possible) ; `update_employee` refuse de retirer le dernier administrateur actif. Les nouveaux droits s'appliquent à la connexion suivante.
+- Audit : `list_audit` (`audit.view`) restitue auteur, élément et différences champ par champ des déclencheurs `tg_audit` et des actions métier (`sale.cancel`, `role.permissions`…). `list_sync_log` expose le journal Shopify ; le bouton « Publier les stocks » appelle l'Edge Function `shopify-sync`.
+
+## 10. Prochaines étapes techniques
 
 1. Échange d'appareil sous garantie avec sortie du stock de l'appareil de remplacement.
 2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).

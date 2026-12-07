@@ -5,6 +5,8 @@ import type {
   VariantStock, AccountTransaction, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType, NewProformaInput, Proforma,
   DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
+  AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
+  TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
 } from './types'
 
 /**
@@ -106,6 +108,24 @@ export interface Api {
   /** La commande devient une vente (stock, garanties, encaissement) */
   deliverOrder(id: string, payments: SalePaymentInput[], note?: string): Promise<{ saleId: string; reference: string }>
   cancelOrder(id: string, reason: string): Promise<void>
+
+  // Phase 6 — équipe, rapports, paramètres
+  updateEmployee(id: string, u: EmployeeUpdate): Promise<void>
+  teamPerformance(from: Date, to: Date): Promise<TeamMemberPerf[]>
+  saveSalesTarget(i: SalesTargetInput): Promise<void>
+  salesReport(from: Date, to: Date): Promise<SalesReport>
+  stockReport(): Promise<StockReportRow[]>
+  serviceReport(from: Date, to: Date): Promise<ServiceReport>
+  getOrgSettings(): Promise<OrgSettings>
+  saveOrgSettings(s: OrgSettings): Promise<void>
+  listWarrantyRules(): Promise<WarrantyRule[]>
+  saveWarrantyRule(r: WarrantyRuleInput): Promise<string>
+  listRolesPermissions(): Promise<{ permissions: PermissionInfo[]; roles: RoleDetail[] }>
+  setRolePermissions(roleId: string, codes: string[]): Promise<void>
+  createRole(name: string, copyFrom?: string): Promise<string>
+  listAudit(opts?: { limit?: number; before?: string; table?: string }): Promise<AuditEntry[]>
+  listSyncLog(): Promise<SyncLogEntry[]>
+  runShopifySync(): Promise<{ updated: number; skipped: number }>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

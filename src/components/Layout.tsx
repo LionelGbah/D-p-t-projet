@@ -7,9 +7,9 @@ import { NavLink, Outlet } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { Badge, cx } from './ui'
 
-export interface NavItem { to: string; label: string; icon: ComponentType<{ size?: number }>; perm: string; phase?: number }
+export interface NavItem { to: string; label: string; icon: ComponentType<{ size?: number }>; perm: string }
 
-/** Les 12 modules du cahier des charges, avec leur phase de livraison. */
+/** Les modules du cahier des charges. */
 export const NAV: NavItem[] = [
   { to: '/', label: 'Tableau de bord', icon: LayoutDashboard, perm: 'dashboard.view' },
   { to: '/caisse', label: 'Caisse', icon: ShoppingCart, perm: 'sales.create' },
@@ -21,9 +21,9 @@ export const NAV: NavItem[] = [
   { to: '/achats', label: 'Achats & fournisseurs', icon: Truck, perm: 'purchases.view' },
   { to: '/finances', label: 'Finances', icon: Wallet, perm: 'finance.view' },
   { to: '/commandes', label: 'Commandes & livraisons', icon: ClipboardList, perm: 'orders.view' },
-  { to: '/equipe', label: 'Employés', icon: UserCog, perm: 'employees.view' },
-  { to: '/rapports', label: 'Rapports', icon: BarChart3, perm: 'reports.sales', phase: 6 },
-  { to: '/parametres', label: 'Paramètres', icon: Settings, perm: 'settings.manage', phase: 6 },
+  { to: '/equipe', label: 'Équipe', icon: UserCog, perm: 'employees.view' },
+  { to: '/rapports', label: 'Rapports', icon: BarChart3, perm: 'reports.sales' },
+  { to: '/parametres', label: 'Paramètres', icon: Settings, perm: 'settings.manage' },
 ]
 
 const MOBILE_TABS = ['/', '/caisse', '/produits', '/clients']
@@ -44,13 +44,12 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const { can } = useAuth()
   return (
     <nav className="flex flex-col gap-0.5">
-      {NAV.filter((n) => can(n.perm)).map(({ to, label, icon: Icon, phase }) => (
+      {NAV.filter((n) => can(n.perm)).map(({ to, label, icon: Icon }) => (
         <NavLink key={to} to={to} end={to === '/'} onClick={onNavigate}
           className={({ isActive }) => cx('flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition',
             isActive ? 'bg-brand-50 font-medium text-brand-700' : 'text-slate-600 hover:bg-slate-100 hover:text-ink')}>
           <Icon size={18} />
           <span className="flex-1">{label}</span>
-          {phase && <span className="text-[10px] font-medium text-slate-400">P{phase}</span>}
         </NavLink>
       ))}
     </nav>

@@ -11,7 +11,7 @@ import type {
   SerialInput, SerialStatus, Session, StockMovement, VariantStock, CustomerDetail, NewPurchaseInput, PurchaseDetail, PurchaseStatus,
   PurchaseSummary, ReceptionLine, Supplier, SupplierWithStats, Employee, InviteEmployeeInput, Role,
   AccountTransaction, AccountTxKind, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
-  FollowupChannel, FollowupKind, NewExpenseInput, Receivable,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -48,6 +48,7 @@ interface DemoDb {
   expenseCategories: ExpenseCategory[]
   otherIncomes: DOtherIncome[]
   followups: DFollowup[]
+  proformas: (Omit<Proforma, 'expiresAt' | 'createdByName'> & { createdBy: string })[]
   crm: CrmSettings
   accountTx: DAccountTx[]
   sales: DSale[]
@@ -79,6 +80,7 @@ export class DemoApi implements Api {
   constructor() {
     const raw = localStorage.getItem(STORAGE_KEY)
     this.db = raw ? (JSON.parse(raw) as DemoDb) : seed()
+    this.db.proformas ??= []
     this.save()
   }
 
@@ -685,6 +687,51 @@ export class DemoApi implements Api {
   }
 
   // -- Tableau de bord -------------------------------------------------------
+  // -- Factures pro forma ---------------------------------------------------
+  async listProformas(): Promise<Proforma[]> {
+    this.require('sales.view')
+    return delay(this.db.proformas.map((p) => ({ ...p, expiresAt: new Date(new Date(p.createdAt).getTime() + p.validDays * 86_400_000).toISOString(),
+      createdByName: this.db.employees.find((e) => e.profileId === p.createdBy)?.fullName ?? null }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+  }
+
+  async createProforma(i: NewProformaInput, at?: string, asUser?: string) {
+    if (!asUser) this.require('sales.create')
+    if (!i.items.length) throw new BusinessError('Ajoutez au moins un appareil à la pro forma')
+    if (!Number.isInteger(i.validDays) || i.validDays < 1 || i.validDays > 90) throw new BusinessError('Validité : entre 1 et 90 jours')
+    const customer = i.customerId ? this.db.customers.find((c) => c.id === i.customerId) : null
+    if (i.customerId && !customer) throw new BusinessError('Client introuvable')
+    const name = i.recipientName.trim() || (customer ? [customer.firstName, customer.lastName].filter(Boolean).join(' ') : '')
+    if (!name) throw new BusinessError('Indiquez le destinataire de la pro forma')
+    const items = i.items.map((l) => {
+      const qty = l.quantity ?? 1
+      if (!Number.isInteger(qty) || qty < 1) throw new BusinessError('Quantité invalide')
+      let description = (l.description ?? '').trim(); let price = l.unitPrice ?? null
+      if (l.variantId) {
+        const v = this.db.variants.find((x) => x.id === l.variantId)
+        if (!v) throw new BusinessError('Article introuvable')
+        const p = this.db.products.find((x) => x.id === v.productId)!
+        const list = v.promoPrice ?? v.salePrice
+        description ||= [p.name, v.storage, v.color].filter(Boolean).join(' ')
+        price ??= list
+        if (price < list && !asUser && !this.can('sales.discount.override')) {
+          throw new BusinessError('Remise non autorisée : seul le directeur peut proposer un prix inférieur au prix catalogue')
+        }
+      } else if (!description) throw new BusinessError('Décrivez chaque appareil de la pro forma')
+      if (!price || price <= 0) throw new BusinessError(`Prix invalide pour « ${description} »`)
+      price = Math.round(price)
+      return { variantId: l.variantId ?? null, description, quantity: qty, unitPrice: price, lineTotal: qty * price, warranty: l.warranty?.trim() || null }
+    })
+    const reference = this.nextRef('PF')
+    const id = uid()
+    this.db.proformas.push({ id, reference, customerId: customer?.id ?? null, recipientTitle: i.recipientTitle, recipientName: name,
+      recipientPhone: i.recipientPhone?.trim() || customer?.phone || null, validDays: i.validDays, items,
+      total: items.reduce((a, l) => a + l.lineTotal, 0), notes: i.notes?.trim() || null, createdAt: at ?? new Date().toISOString(),
+      createdBy: asUser ?? this.session!.userId })
+    this.save()
+    return delay({ proformaId: id, reference })
+  }
+
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {
     this.require('dashboard.view')
     const fin = this.can('finance.view')
@@ -1066,7 +1113,7 @@ function seed(): DemoDb {
     ],
     expenseCategories: ([['Loyer', false], ['Salaires', false], ['Transport', false], ['Électricité', false], ['Internet', false], ['Publicité', false],
       ['Approvisionnement', true], ['Frais bancaires', false], ['Autres charges', false]] as const).map(([name, isCogs]) => ({ id: uid(), name, isCogs })),
-    otherIncomes: [], followups: [], crm: { ...DEFAULT_CRM },
+    otherIncomes: [], followups: [], proformas: [], crm: { ...DEFAULT_CRM },
     accountTx: [],
     warrantyRules: [
       { categorySlug: 'iphone', condition: 'new', months: 6, type: 'manufacturer+shop', conditions: "Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d'achat." },
@@ -1165,6 +1212,15 @@ function seed(): DemoDb {
     payments: [{ method: 'cash', accountId: db.accounts[0].id, amount: 395000 }] }, old.toISOString(), 'demo-sales_lead')
   api.seedHistory(floor)
   api.seedPurchasing()
+  // Deux pro forma récentes (entreprise et particulier)
+  const pick = (prefix: string) => db.variants.find((v) => v.sku.startsWith(prefix))
+  const pfA = [pick('IPHONE15PR-256'), pick('CHARGEURUS')].filter(Boolean) as DVariant[]
+  if (pfA.length) void api.createProforma({ recipientTitle: 'ENTREPRISE', recipientName: 'Société Akwaba Logistique', recipientPhone: '27 21 35 40 00', validDays: 15,
+    items: pfA.map((v, k) => ({ variantId: v.id, quantity: k ? 5 : 3, warranty: k ? '1 mois' : '6 mois boutique + garantie Apple' })) },
+    new Date(Date.now() - 3 * 86_400_000).toISOString(), 'demo-sales_lead')
+  void api.createProforma({ customerId: db.customers[3].id, recipientTitle: 'MADAME', recipientName: '', validDays: 7,
+    items: [{ description: 'Samsung Galaxy S25 Ultra 512 Go (sur commande)', quantity: 1, unitPrice: 985000, warranty: '12 mois constructeur' }] },
+    new Date(Date.now() - 12 * 86_400_000).toISOString(), 'demo-cashier')
   // Relances d'anniversaire passées (sur les 60 derniers jours) et rappels de solde
   const today = new Date(); today.setHours(10, 0, 0, 0)
   for (const c of db.customers) {

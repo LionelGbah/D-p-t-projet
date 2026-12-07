@@ -404,3 +404,31 @@ export interface Followup {
 }
 
 export interface CrmSettings { birthdayOffer: string; birthdayMessage: string }
+
+// -- Factures pro forma -----------------------------------------------------
+export type RecipientTitle = 'MONSIEUR' | 'MADAME' | 'ENTREPRISE'
+export interface ProformaLine { variantId: string | null; description: string; quantity: number; unitPrice: number; lineTotal: number; warranty: string | null }
+export interface Proforma {
+  id: string
+  reference: string
+  customerId: string | null
+  recipientTitle: RecipientTitle
+  recipientName: string
+  recipientPhone: string | null
+  validDays: number
+  items: ProformaLine[]
+  total: number
+  notes: string | null
+  createdAt: string
+  expiresAt: string
+  createdByName: string | null
+}
+export interface NewProformaInput {
+  customerId?: string | null
+  recipientTitle: RecipientTitle
+  recipientName: string
+  recipientPhone?: string | null
+  validDays: number
+  notes?: string | null
+  items: { variantId?: string | null; description?: string; quantity: number; unitPrice?: number | null; warranty?: string | null }[]
+}

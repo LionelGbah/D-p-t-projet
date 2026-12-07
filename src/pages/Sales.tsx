@@ -1,14 +1,32 @@
 import { Printer, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { IdebaReceipt } from '../components/IdebaReceipt'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
+import { useSearchParams } from 'react-router-dom'
+import { IdebaReceipt, loadReceiptStyle, receiptStyles, saveReceiptStyle, type ReceiptStyle } from '../components/IdebaReceipt'
+import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { channelLabel, dateTime, methodAccountType, money, paymentLabel } from '../lib/format'
 import type { PaymentMethod } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { downloadCsv } from './Products'
+import Proformas from './Proformas'
 
 export default function Sales() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('onglet') === 'proforma' ? 'proforma' : 'sales'
+  return (
+    <>
+      <div className="no-print mb-5 inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        {([['sales', 'Ventes'], ['proforma', 'Pro forma (devis)']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setParams(k === 'sales' ? {} : { onglet: 'proforma' })}
+            className={cx('whitespace-nowrap rounded-lg px-4 py-1.5 text-sm', tab === k ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100')}>{l}</button>
+        ))}
+      </div>
+      {tab === 'sales' ? <SalesList /> : <Proformas />}
+    </>
+  )
+}
+
+function SalesList() {
   const api = useApi()
   const { can } = useAuth()
   const { data, error, loading, reload } = useAsync(() => api.listSales(), [api])
@@ -68,6 +86,7 @@ export function ReceiptModal({ saleId, onClose, onChanged }: { saleId: string; o
   const [payAmount, setPayAmount] = useState(0)
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash')
   const [error, setError] = useState<string | null>(null)
+  const [layout, setLayout] = useState<ReceiptStyle>(loadReceiptStyle)
   const s = sale.data
 
   const act = async (fn: () => Promise<void>) => {
@@ -79,7 +98,10 @@ export function ReceiptModal({ saleId, onClose, onChanged }: { saleId: string; o
     <Modal open onClose={onClose} title={s ? `Vente ${s.reference}` : 'Vente'} wide>
       {!s ? <Spinner /> : (
         <>
-          <IdebaReceipt sale={s} />
+          <div className="no-print mb-4 flex justify-center">
+            <StylePicker value={layout} onChange={(v) => { setLayout(v); saveReceiptStyle(v) }} />
+          </div>
+          <IdebaReceipt sale={s} layout={layout} />
 
           <div className="no-print mt-5 space-y-4">
             <ErrorBox message={error} />
@@ -119,5 +141,17 @@ export function ReceiptModal({ saleId, onClose, onChanged }: { saleId: string; o
         </>
       )}
     </Modal>
+  )
+}
+
+/** Choix du modèle de reçu (mémorisé sur cet appareil). */
+export function StylePicker({ value, onChange }: { value: ReceiptStyle; onChange: (v: ReceiptStyle) => void }) {
+  return (
+    <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="radiogroup" aria-label="Modèle de reçu">
+      {receiptStyles.map((o) => (
+        <button key={o.value} role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}
+          className={cx('whitespace-nowrap rounded-lg px-3 py-1 text-sm', value === o.value ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100')}>{o.label}</button>
+      ))}
+    </div>
   )
 }

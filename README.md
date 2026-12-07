@@ -5,7 +5,7 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 
 > IDEBA TECH — L'innovation à votre portée.
 
-| Tableau de bord | Caisse | Reçu IDEBA TECH (A4, IMEI, garanties) |
+| Tableau de bord | Caisse | Reçu IDEBA TECH (A4, IMEI, garanties · 2 modèles) |
 |---|---|---|
 | ![Tableau de bord](docs/captures/2-dashboard.png) | ![Caisse](docs/captures/3-pos.png) | ![Reçu](docs/captures/4-receipt.png) |
 
@@ -32,6 +32,12 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | Synthèse financière | Créances clients | Anniversaires & offres |
 |---|---|---|
 | ![Synthèse](docs/captures/p3-1-synthese.png) | ![Créances](docs/captures/p3-5-creances.png) | ![Anniversaires](docs/captures/p3-7-anniversaires.png) |
+
+| Facture pro forma (devis) | Reçu « Centré épuré » |
+|---|---|
+| ![Pro forma](docs/captures/p3-10-proforma.png) | ![Reçu épuré](docs/captures/p3-11-recu-epure.png) |
+
+Reçus : deux modèles au choix (« Bandeau pro » et « Centré épuré »), mémorisés sur l'appareil. Pro forma : onglet **Ventes → Pro forma**, numérotation PF-AAAA-NNNNNN, validité 1 à 90 jours, lignes du catalogue ou hors catalogue ; aucun effet sur le stock ni la caisse, et seul le directeur peut proposer un prix sous le catalogue.
 
 ## Démarrage rapide (mode démonstration)
 
@@ -73,7 +79,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **97 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **109 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
@@ -81,7 +87,8 @@ Côté achats : commande, réception partielle avec IMEI, frais répartis dans l
 paiement fournisseur par le comptable uniquement, trop-perçu refusé, dettes reprises au tableau de bord, achats invisibles pour le caissier.
 Côté finances : caisse et mobile money jamais négatifs, dépense future ou sans libellé refusée, résultat = marge − charges, approvisionnement hors charges,
 virement neutre, comptage de caisse tracé, compte désactivé inutilisable, créances = détail = tranches d'ancienneté ;
-CRM : anniversaires du jour et à venir, offre refusée sans accord du client, relance non modifiable, conversion mesurée sur 30 jours.
+CRM : anniversaires du jour et à venir, offre refusée sans accord du client, relance non modifiable, conversion mesurée sur 30 jours ;
+pro forma : prix sous catalogue refusé au caissier, validité bornée, document non modifiable, aucun mouvement de stock ni vente créés.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure

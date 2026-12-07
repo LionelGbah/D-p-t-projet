@@ -3,7 +3,7 @@ import type {
   CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
-  FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType, NewProformaInput, Proforma,
 } from './types'
 
 /**
@@ -80,6 +80,10 @@ export interface Api {
   setMarketingConsent(customerId: string, optIn: boolean): Promise<void>
   getCrmSettings(): Promise<CrmSettings>
   saveCrmSettings(s: CrmSettings): Promise<void>
+
+  // Factures pro forma
+  listProformas(): Promise<Proforma[]>
+  createProforma(input: NewProformaInput): Promise<{ proformaId: string; reference: string }>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

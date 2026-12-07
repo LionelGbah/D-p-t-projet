@@ -10,7 +10,7 @@ import type {
   CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
   VariantStock, AccountTransaction, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
-  FollowupChannel, FollowupKind, NewExpenseInput, Receivable,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -438,6 +438,26 @@ export class SupabaseApi implements Api {
     unwrap(await this.sb.from('settings').upsert([
       { org_id: org, key: 'crm.birthday_offer', value: c.birthdayOffer, updated_by: this.session?.userId },
       { org_id: org, key: 'crm.birthday_message', value: c.birthdayMessage, updated_by: this.session?.userId }]))
+  }
+
+  // -- Factures pro forma ---------------------------------------------------
+  async listProformas(): Promise<Proforma[]> {
+    const rows = unwrap(await this.sb.rpc('list_proformas')) as Row[]
+    return rows.map((r) => ({ id: r.id, reference: r.reference, customerId: r.customer_id, recipientTitle: r.recipient_title,
+      recipientName: r.recipient_name, recipientPhone: r.recipient_phone, validDays: r.valid_days, total: Number(r.total), notes: r.notes,
+      createdAt: r.created_at, expiresAt: r.expires_at, createdByName: r.created_by_name,
+      items: (r.items as Row[]).map((i) => ({ variantId: i.variant_id, description: i.description, quantity: i.quantity,
+        unitPrice: Number(i.unit_price), lineTotal: Number(i.line_total), warranty: i.warranty })) }))
+  }
+
+  async createProforma(i: NewProformaInput) {
+    const r = unwrap(await this.sb.rpc('create_proforma', { p: {
+      customer_id: i.customerId ?? null, recipient_title: i.recipientTitle, recipient_name: i.recipientName,
+      recipient_phone: i.recipientPhone ?? null, valid_days: i.validDays, notes: i.notes ?? null,
+      items: i.items.map((l) => ({ variant_id: l.variantId ?? null, description: l.description ?? null, quantity: l.quantity,
+        unit_price: l.unitPrice ?? null, warranty: l.warranty ?? null })),
+    } })) as Row
+    return { proformaId: r.proforma_id, reference: r.reference }
   }
 
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {

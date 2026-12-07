@@ -5,7 +5,7 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 
 > IDEBA TECH — L'innovation à votre portée.
 
-| Tableau de bord | Caisse | Reçu avec IMEI et garanties |
+| Tableau de bord | Caisse | Reçu IDEBA TECH (A4, IMEI, garanties) |
 |---|---|---|
 | ![Tableau de bord](docs/captures/2-dashboard.png) | ![Caisse](docs/captures/3-pos.png) | ![Reçu](docs/captures/4-receipt.png) |
 

@@ -32,10 +32,12 @@ html, body, #root { height: 100%; }
 body { background: var(--color-canvas); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* Impression du reçu : seul le reçu est imprimé */
+/* Impression du reçu : une copie dédiée, directement sous <body>, en pleine page A4 */
+@page { size: A4; margin: 0; }
+.print-root { display: none; }
 @media print {
-  body * { visibility: hidden; }
-  #receipt, #receipt * { visibility: visible; }
-  #receipt { position: absolute; inset: 0; margin: 0; box-shadow: none; }
+  body > *:not(.print-root) { display: none !important; }
+  .print-root { display: block; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .no-print { display: none !important; }
 }
+.receipt-page { box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); border-radius: 4px; overflow: hidden; }

@@ -1,8 +1,9 @@
 import { Printer, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { IdebaReceipt } from '../components/IdebaReceipt'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
-import { channelLabel, date, dateTime, methodAccountType, money, paymentLabel } from '../lib/format'
+import { channelLabel, dateTime, methodAccountType, money, paymentLabel } from '../lib/format'
 import type { PaymentMethod } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { downloadCsv } from './Products'
@@ -78,50 +79,7 @@ export function ReceiptModal({ saleId, onClose, onChanged }: { saleId: string; o
     <Modal open onClose={onClose} title={s ? `Vente ${s.reference}` : 'Vente'} wide>
       {!s ? <Spinner /> : (
         <>
-          <div id="receipt" className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-sm">
-            <div className="text-center">
-              <div className="mx-auto mb-2 grid h-10 w-10 place-items-center rounded-xl bg-brand-600 text-sm font-bold text-white">ID</div>
-              <div className="text-base font-semibold">IDEBA TECH</div>
-              <div className="text-xs text-slate-500">Treichville, Abidjan · idebatech.com</div>
-            </div>
-            <div className="my-4 border-t border-dashed border-slate-300" />
-            <div className="flex justify-between text-xs text-slate-600"><span>Reçu {s.reference}</span><span>{dateTime(s.soldAt)}</span></div>
-            {s.customerName && <div className="text-xs text-slate-600">Client : {s.customerName} · {s.customerPhone}</div>}
-            {s.sellerName && <div className="text-xs text-slate-600">Vendeur : {s.sellerName}</div>}
-            {s.status === 'cancelled' && <div className="mt-2 rounded-lg bg-red-50 px-2 py-1 text-center text-xs font-semibold text-red-700">VENTE ANNULÉE — {s.cancellationReason}</div>}
-            <div className="my-4 border-t border-dashed border-slate-300" />
-            <ul className="space-y-2">
-              {s.items.map((it, i) => (
-                <li key={i}>
-                  <div className="flex justify-between gap-2"><span>{it.quantity} × {it.description}</span><span className="tabular whitespace-nowrap">{money(it.lineTotal)}</span></div>
-                  {it.imei && <div className="font-mono text-xs text-slate-500">IMEI {it.imei}</div>}
-                  {it.discount > 0 && <div className="text-xs text-slate-500">Remise − {money(it.discount)}</div>}
-                </li>
-              ))}
-            </ul>
-            <div className="my-4 border-t border-dashed border-slate-300" />
-            <dl className="space-y-1">
-              {s.deliveryFee > 0 && <div className="flex justify-between"><dt>Livraison</dt><dd className="tabular">{money(s.deliveryFee)}</dd></div>}
-              <div className="flex justify-between text-base font-semibold"><dt>Total</dt><dd className="tabular">{money(s.total)}</dd></div>
-              {s.payments.map((p, i) => (
-                <div key={i} className="flex justify-between text-xs text-slate-600"><dt>{p.amount < 0 ? 'Remboursement' : paymentLabel[p.method]} · {date(p.paidAt)}</dt><dd className="tabular">{money(p.amount)}</dd></div>
-              ))}
-              {s.balanceDue > 0 && s.status === 'confirmed' && <div className="flex justify-between font-semibold text-amber-700"><dt>Reste à payer</dt><dd className="tabular">{money(s.balanceDue)}</dd></div>}
-            </dl>
-            {s.warranties.length > 0 && (
-              <>
-                <div className="my-4 border-t border-dashed border-slate-300" />
-                <div className="text-xs font-semibold">Garanties</div>
-                <ul className="mt-1 space-y-1 text-xs text-slate-600">
-                  {s.warranties.map((w) => (
-                    <li key={w.number}>{w.number} — {w.description}{w.imei ? ` (${w.imei})` : ''} : jusqu'au {date(w.expiresAt)}{w.status === 'void' ? ' — annulée' : ''}
-                      {w.conditions && <div className="text-[11px] text-slate-400">{w.conditions}</div>}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            <div className="mt-5 text-center text-xs text-slate-500">Merci pour votre confiance.<br />IDEBA TECH — L'innovation à votre portée.</div>
-          </div>
+          <IdebaReceipt sale={s} />
 
           <div className="no-print mt-5 space-y-4">
             <ErrorBox message={error} />

@@ -156,15 +156,15 @@ select pg_temp.check((select count(*) from public.stock_movements where referenc
 
 -- Achat fournisseur avec frais d'approche
 insert into public.suppliers (org_id, name, country) values (public.current_org_id(), 'Dubaï Mobile LLC', 'Émirats arabes unis');
-insert into public.purchases (org_id, store_id, reference, supplier_id, status, shipping_fees, other_fees)
-select public.current_org_id(), public.current_store_id(), 'ACH-TEST-1', id, 'ordered', 3000, 2000 from public.suppliers where name = 'Dubaï Mobile LLC';
-insert into public.purchase_items (purchase_id, variant_id, qty_ordered, unit_cost)
-select p.id, v.id, 10, 5000 from public.purchases p, public.product_variants v where p.reference = 'ACH-TEST-1' and v.sku = 'CHG-USBC-20W';
-select public.receive_purchase((select id from public.purchases where reference = 'ACH-TEST-1'),
-  jsonb_build_array(jsonb_build_object('purchase_item_id', (select pi.id from public.purchase_items pi join public.purchases p on p.id = pi.purchase_id where p.reference = 'ACH-TEST-1'), 'quantity', 4)));
-select pg_temp.check((select landed_unit_cost = 5500 from public.purchase_items pi join public.purchases p on p.id = pi.purchase_id where p.reference = 'ACH-TEST-1'),
+select (public.create_purchase(jsonb_build_object(
+  'supplier_id', (select id from public.suppliers where name = 'Dubaï Mobile LLC'), 'shipping_fees', 3000, 'other_fees', 2000,
+  'items', jsonb_build_array(jsonb_build_object('variant_id', (select id from public.product_variants where sku = 'CHG-USBC-20W'),
+                                                'quantity', 10, 'unit_cost', 5000)))))->>'reference' as ach_ref \gset
+select public.receive_purchase((select id from public.purchases where reference = :'ach_ref'),
+  jsonb_build_array(jsonb_build_object('purchase_item_id', (select pi.id from public.purchase_items pi join public.purchases p on p.id = pi.purchase_id where p.reference = :'ach_ref'), 'quantity', 4)));
+select pg_temp.check((select landed_unit_cost = 5500 from public.purchase_items pi join public.purchases p on p.id = pi.purchase_id where p.reference = :'ach_ref'),
   'Achat : coût de revient = 5 000 + quote-part frais (10 %) = 5 500');
-select pg_temp.check((select status = 'partially_received' and balance_due = 55000 from public.purchases where reference = 'ACH-TEST-1'),
+select pg_temp.check((select status = 'partially_received' and balance_due = 55000 from public.purchases where reference = :'ach_ref'),
   'Achat : réception partielle, dette fournisseur 55 000');
 
 -- ---------------------------------------------------------------------

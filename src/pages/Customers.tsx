@@ -1,11 +1,12 @@
-import { Cake, Plus, Search } from 'lucide-react'
+import { Cake, MessageCircle, Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
-import { date, money } from '../lib/format'
+import { channelLabel, date, money } from '../lib/format'
 import type { Customer } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { downloadCsv } from './Products'
+import { ReceiptModal } from './Sales'
 
 const COMMUNES = ['Abobo', 'Adjamé', 'Attécoubé', 'Bingerville', 'Cocody', 'Koumassi', 'Marcory', 'Plateau', 'Port-Bouët', 'Treichville', 'Yopougon', 'Songon', 'Anyama', 'Autre']
 
@@ -16,6 +17,7 @@ export default function Customers() {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
 
   const thisMonth = new Date().getMonth()
   const todayMD = new Date().toISOString().slice(5, 10)
@@ -64,9 +66,9 @@ export default function Customers() {
         {loading && !data ? <Spinner /> : !rows.length ? <Empty>Aucun client.</Empty> : (
           <Table head={['Client', 'Téléphone', 'Commune', 'Achats', 'Total', 'Solde dû', 'Dernier achat']}>
             {rows.map((c) => (
-              <tr key={c.id}>
+              <tr key={c.id} className="cursor-pointer hover:bg-slate-50/70" onClick={() => setOpen(c.id)}>
                 <td className="px-4 py-3 font-medium">{c.firstName} {c.lastName}{c.purchases >= 3 && <span className="ml-2"><Badge tone="blue">Régulier</Badge></span>}</td>
-                <td className="whitespace-nowrap px-4 py-3"><a className="text-brand-700 hover:underline" href={`tel:${c.phone}`}>{c.phone}</a></td>
+                <td className="whitespace-nowrap px-4 py-3"><a className="text-brand-700 hover:underline" href={`tel:${c.phone}`} onClick={(e) => e.stopPropagation()}>{c.phone}</a></td>
                 <td className="px-4 py-3 text-slate-600">{c.commune}</td>
                 <td className="tabular px-4 py-3">{c.purchases}</td>
                 <td className="tabular whitespace-nowrap px-4 py-3">{money(c.totalSpent)}</td>
@@ -77,6 +79,7 @@ export default function Customers() {
           </Table>
         )}
       </Card>
+      {open && <CustomerModal id={open} onClose={() => setOpen(null)} onChanged={reload} />}
       <Modal open={creating} onClose={() => setCreating(false)} title="Nouveau client">
         <NewCustomerForm onCreated={() => { setCreating(false); reload() }} />
       </Modal>
@@ -108,5 +111,74 @@ export function NewCustomerForm({ onCreated }: { onCreated: (c: Customer) => voi
       <div className="sm:col-span-2"><ErrorBox message={error} /></div>
       <div className="flex justify-end sm:col-span-2"><Button>Enregistrer</Button></div>
     </form>
+  )
+}
+
+const wTone: Record<string, 'green' | 'amber' | 'red' | 'neutral'> = { active: 'green', expired: 'amber', void: 'red' }
+const wLabel: Record<string, string> = { active: 'Active', expired: 'Expirée', void: 'Annulée', claimed: 'Prise en charge' }
+
+/** Fiche client : historique commercial, garanties, solde, relance. */
+function CustomerModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+  const api = useApi()
+  const c = useAsync(() => api.getCustomer(id), [api, id])
+  const [sale, setSale] = useState<string | null>(null)
+  const d = c.data
+  const wa = d ? `https://wa.me/225${d.phone.replace(/\D/g, '').slice(-10)}` : '#'
+  return (
+    <Modal open onClose={onClose} title={d ? [d.firstName, d.lastName].filter(Boolean).join(' ') : 'Client'} wide>
+      {!d ? <Spinner /> : (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            <a href={`tel:${d.phone}`} className="font-medium text-brand-700">{d.phone}</a>
+            {d.commune && <span>· {d.commune}</span>}{d.email && <span>· {d.email}</span>}
+            {d.birthDate && <span>· Anniversaire : {new Date(d.birthDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span>}
+            {d.purchases >= 3 && <Badge tone="blue">Client régulier</Badge>}
+            <a href={wa} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">
+              <MessageCircle size={14} />WhatsApp</a>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Card className="p-3"><div className="text-xs text-slate-500">Achats</div><div className="tabular text-lg font-semibold">{d.purchases}</div></Card>
+            <Card className="p-3"><div className="text-xs text-slate-500">Total dépensé</div><div className="tabular text-lg font-semibold">{money(d.totalSpent)}</div></Card>
+            <Card className="p-3"><div className="text-xs text-slate-500">Solde dû</div><div className={`tabular text-lg font-semibold ${d.balanceDue > 0 ? 'text-amber-700' : ''}`}>{money(d.balanceDue)}</div></Card>
+            <Card className="p-3"><div className="text-xs text-slate-500">Dernier achat</div><div className="text-lg font-semibold">{d.lastPurchaseAt ? date(d.lastPurchaseAt) : '—'}</div></Card>
+          </div>
+          {d.notes && <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600"><strong>Notes internes :</strong> {d.notes}</p>}
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">Historique des achats</h3>
+            <Card className="max-h-64 overflow-y-auto">{!d.sales.length ? <Empty>Aucun achat.</Empty> : (
+              <Table head={['Référence', 'Date', 'Canal', 'Total', 'Reste', '']}>
+                {d.sales.map((s) => (
+                  <tr key={s.id} className="cursor-pointer hover:bg-slate-50/70" onClick={() => setSale(s.id)}>
+                    <td className="px-4 py-2 font-mono text-xs">{s.reference}</td>
+                    <td className="whitespace-nowrap px-4 py-2 text-slate-500">{date(s.soldAt)}</td>
+                    <td className="px-4 py-2 text-slate-600">{channelLabel[s.channel]}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-2">{money(s.total)}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-2">{s.status === 'confirmed' && s.balanceDue > 0 ? <span className="font-medium text-amber-700">{money(s.balanceDue)}</span> : '—'}</td>
+                    <td className="px-4 py-2">{s.status === 'cancelled' && <Badge tone="red">Annulée</Badge>}</td>
+                  </tr>
+                ))}
+              </Table>)}
+            </Card>
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-sm font-semibold">Garanties</h3>
+            <Card className="max-h-56 overflow-y-auto">{!d.warranties.length ? <Empty>Aucune garantie.</Empty> : (
+              <ul className="divide-y divide-slate-100 text-sm">
+                {d.warranties.map((w) => (
+                  <li key={w.number} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <span><span className="font-medium">{w.description}</span>{w.imei && <span className="ml-2 font-mono text-xs text-slate-500">{w.imei}</span>}
+                      <span className="block text-xs text-slate-500">{w.number} · jusqu'au {date(w.expiresAt)}</span></span>
+                    <Badge tone={wTone[w.status] ?? 'neutral'}>{wLabel[w.status] ?? w.status}</Badge>
+                  </li>
+                ))}
+              </ul>)}
+            </Card>
+          </section>
+        </div>
+      )}
+      {sale && <ReceiptModal saleId={sale} onClose={() => setSale(null)} onChanged={() => { c.reload(); onChanged() }} />}
+    </Modal>
   )
 }

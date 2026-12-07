@@ -8,7 +8,8 @@ import { DEMO_USERS, ROLES } from './roles'
 import type {
   Category, Condition, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
   FinancialAccount, MovementType, NewProductInput, PaymentMethod, RoleCode, SaleDetail, SaleSummary, SalesChannel, Serial,
-  SerialInput, SerialStatus, Session, StockMovement, VariantStock,
+  SerialInput, SerialStatus, Session, StockMovement, VariantStock, CustomerDetail, NewPurchaseInput, PurchaseDetail, PurchaseStatus,
+  PurchaseSummary, ReceptionLine, Supplier, SupplierWithStats, Employee, InviteEmployeeInput, Role,
 } from './types'
 
 // ---------------------------------------------------------------------------
@@ -16,15 +17,18 @@ import type {
 // ---------------------------------------------------------------------------
 interface DProduct { id: string; name: string; brand: string; categoryId: string; isSerialized: boolean; warrantyMonths: number | null; description?: string }
 interface DVariant { id: string; productId: string; sku: string; barcode: string | null; storage: string | null; color: string | null; condition: Condition; salePrice: number; promoPrice: number | null; costPrice: number; alertThreshold: number }
-interface DSerial { id: string; variantId: string; imei1: string | null; imei2: string | null; serialNumber: string | null; condition: Condition; unitCost: number; status: SerialStatus; receivedAt: string }
+interface DSerial { id: string; variantId: string; imei1: string | null; imei2: string | null; serialNumber: string | null; condition: Condition; unitCost: number; status: SerialStatus; receivedAt: string; supplierId?: string | null }
 interface DMovement { id: string; occurredAt: string; variantId: string; serialId: string | null; type: MovementType; quantity: number; unitCost: number | null; reason: string | null; reference: string | null; userId: string }
 interface DSaleItem { id: string; variantId: string; serialId: string | null; description: string; quantity: number; unitPrice: number; discount: number; unitCost: number }
-interface DPayment { id: string; saleId: string | null; method: PaymentMethod; accountId: string; amount: number; paidAt: string }
+interface DPayment { id: string; saleId: string | null; purchaseId?: string | null; method: PaymentMethod; accountId: string; amount: number; paidAt: string }
 interface DSale { id: string; reference: string; soldAt: string; customerId: string | null; channel: SalesChannel; status: 'confirmed' | 'cancelled'; sellerId: string; subtotal: number; discountTotal: number; deliveryFee: number; total: number; cogs: number; amountPaid: number; items: DSaleItem[]; cancellationReason: string | null }
 interface DWarranty { id: string; number: string; saleId: string; saleItemId: string; serialId: string | null; customerId: string | null; type: string; startsAt: string; expiresAt: string; conditions: string | null; status: string }
 interface DAccountTx { id: string; accountId: string; amount: number; occurredAt: string; kind: string }
 interface DExpense { id: string; amount: number; date: string; categoryIsCogs: boolean }
 interface DWarrantyRule { categorySlug: string | null; condition: Condition | null; months: number; type: string; conditions: string }
+
+interface DPurchaseItem { id: string; variantId: string; qtyOrdered: number; qtyReceived: number; unitCost: number; landedUnitCost: number | null }
+interface DPurchase { id: string; reference: string; supplierId: string; status: PurchaseStatus; orderedAt: string; expectedAt: string | null; supplierInvoiceRef: string | null; shippingFees: number; otherFees: number; notes: string | null; amountPaid: number; items: DPurchaseItem[]; createdAt: string }
 
 interface DemoDb {
   version: number
@@ -41,11 +45,14 @@ interface DemoDb {
   warranties: DWarranty[]
   expenses: DExpense[]
   warrantyRules: DWarrantyRule[]
+  suppliers: Supplier[]
+  employees: Employee[]
+  purchases: DPurchase[]
   counters: Record<string, number>
   settings: { maxDiscountPercent: number }
 }
 
-const STORAGE_KEY = 'ideba-os-demo-v1'
+const STORAGE_KEY = 'ideba-os-demo-v2' // v2 : achats & fournisseurs (Phase 2)
 const SESSION_KEY = 'ideba-os-demo-session'
 const uid = () => crypto.randomUUID()
 const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 60))
@@ -433,12 +440,216 @@ export class DemoApi implements Api {
       lowStock: variants.filter((v) => v.stockStatus === 'low').length,
       outOfStock: variants.filter((v) => v.stockStatus === 'out').length,
       receivables: fin ? sum(this.db.sales.filter((s) => s.status === 'confirmed').map((s) => s.total - s.amountPaid)) : null,
-      payables: fin ? 0 : null, // achats fournisseurs : module Phase 2
+      payables: fin ? sum(this.db.purchases.filter((p) => p.status !== 'cancelled').map((p) => this.purchaseTotal(p) - p.amountPaid)) : null,
       cashAvailable: fin ? sum(this.db.accountTx.map((t) => t.amount)) : null,
       byCategory: [...byCat].map(([category, v]) => ({ category, ...v })).sort((a, b) => b.revenue - a.revenue),
       byPaymentMethod: [...byMethod].map(([method, amount]) => ({ method, amount })).sort((a, b) => b.amount - a.amount),
       daily: [...daily].map(([day, v]) => ({ day, ...v, margin: fin ? v.margin : null })).sort((a, b) => a.day.localeCompare(b.day)),
     })
+  }
+
+  // -- Fiche client ----------------------------------------------------------
+  async getCustomer(id: string): Promise<CustomerDetail> {
+    const c = (await this.listCustomers()).find((x) => x.id === id)
+    if (!c) throw new BusinessError('Client introuvable')
+    const sales = this.db.sales.filter((s) => s.customerId === id).sort((a, b) => b.soldAt.localeCompare(a.soldAt))
+    const now = new Date().toISOString()
+    return delay({ ...c, sales: sales.map((s) => this.toSummary(s)),
+      warranties: this.db.warranties.filter((w) => w.customerId === id).sort((a, b) => b.expiresAt.localeCompare(a.expiresAt)).map((w) => {
+        const sale = this.db.sales.find((s) => s.id === w.saleId)!
+        const it = sale.items.find((i) => i.id === w.saleItemId)!
+        const ser = w.serialId ? this.db.serials.find((x) => x.id === w.serialId) : null
+        return { number: w.number, description: it.description, imei: ser?.imei1 ?? ser?.serialNumber ?? null, expiresAt: w.expiresAt,
+          status: w.status === 'active' && w.expiresAt < now ? 'expired' : w.status }
+      }) })
+  }
+
+  // -- Phase 2 : achats & fournisseurs ---------------------------------------
+  private purchaseTotal(p: DPurchase) { return p.items.reduce((a, i) => a + i.qtyOrdered * i.unitCost, 0) + p.shippingFees + p.otherFees }
+
+  async listSuppliers(): Promise<SupplierWithStats[]> {
+    this.require('suppliers.view')
+    return delay(this.db.suppliers.map((s) => {
+      const ps = this.db.purchases.filter((p) => p.supplierId === s.id && p.status !== 'cancelled')
+      return { ...s, purchasesCount: ps.length, totalPurchased: ps.reduce((a, p) => a + this.purchaseTotal(p), 0),
+        balanceDue: ps.reduce((a, p) => a + this.purchaseTotal(p) - p.amountPaid, 0), lastPurchaseAt: ps.map((p) => p.orderedAt).sort().at(-1) ?? null }
+    }).sort((a, b) => a.name.localeCompare(b.name)))
+  }
+
+  async saveSupplier(s: Omit<Supplier, 'id'> & { id?: string }): Promise<Supplier> {
+    this.require('suppliers.manage')
+    if (!s.name.trim()) throw new BusinessError('Nom du fournisseur obligatoire')
+    if (s.id) {
+      const x = this.db.suppliers.find((y) => y.id === s.id)!
+      Object.assign(x, s); this.save(); return delay(x)
+    }
+    const x: Supplier = { ...s, id: uid() }
+    this.db.suppliers.push(x); this.save()
+    return delay(x)
+  }
+
+  private toPurchase(p: DPurchase): PurchaseSummary {
+    const total = this.purchaseTotal(p)
+    return { id: p.id, reference: p.reference, supplierId: p.supplierId, supplierName: this.db.suppliers.find((s) => s.id === p.supplierId)?.name ?? '',
+      status: p.status, orderedAt: p.orderedAt, expectedAt: p.expectedAt, supplierInvoiceRef: p.supplierInvoiceRef, total,
+      amountPaid: p.amountPaid, balanceDue: total - p.amountPaid }
+  }
+
+  async listPurchases() {
+    this.require('purchases.view')
+    return delay([...this.db.purchases].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((p) => this.toPurchase(p)))
+  }
+
+  async getPurchase(id: string): Promise<PurchaseDetail> {
+    this.require('purchases.view')
+    const p = this.db.purchases.find((x) => x.id === id)!
+    return delay({ ...this.toPurchase(p), subtotal: p.items.reduce((a, i) => a + i.qtyOrdered * i.unitCost, 0),
+      shippingFees: p.shippingFees, otherFees: p.otherFees, notes: p.notes,
+      items: p.items.map((i) => {
+        const v = this.db.variants.find((x) => x.id === i.variantId)!
+        const pr = this.db.products.find((x) => x.id === v.productId)!
+        return { id: i.id, variantId: i.variantId, label: [pr.name, v.storage, v.color].filter(Boolean).join(' · '), sku: v.sku,
+          isSerialized: pr.isSerialized, qtyOrdered: i.qtyOrdered, qtyReceived: i.qtyReceived, unitCost: i.unitCost, landedUnitCost: i.landedUnitCost }
+      }),
+      payments: this.db.payments.filter((x) => x.purchaseId === id).map((x) => ({ method: x.method, amount: x.amount, paidAt: x.paidAt,
+        accountName: this.db.accounts.find((a) => a.id === x.accountId)?.name ?? '' })) })
+  }
+
+  async createPurchase(i: NewPurchaseInput, at?: string) {
+    this.require('purchases.manage')
+    if (!i.supplierId) throw new BusinessError('Choisissez un fournisseur')
+    if (!i.items.length) throw new BusinessError('La commande ne contient aucun article')
+    if (i.shippingFees < 0 || i.otherFees < 0) throw new BusinessError('Frais invalides')
+    for (const it of i.items) if (it.quantity <= 0 || it.unitCost < 0) throw new BusinessError("Quantité ou prix d'achat invalide")
+    const p: DPurchase = { id: uid(), reference: this.nextRef('ACH'), supplierId: i.supplierId, status: 'ordered',
+      orderedAt: i.orderedAt || (at ?? new Date().toISOString()).slice(0, 10), expectedAt: i.expectedAt || null,
+      supplierInvoiceRef: i.supplierInvoiceRef || null, shippingFees: i.shippingFees, otherFees: i.otherFees, notes: i.notes || null,
+      amountPaid: 0, createdAt: at ?? new Date().toISOString(),
+      items: i.items.map((x) => ({ id: uid(), variantId: x.variantId, qtyOrdered: x.quantity, qtyReceived: 0, unitCost: x.unitCost, landedUnitCost: null })) }
+    this.db.purchases.push(p); this.save()
+    return delay({ purchaseId: p.id, reference: p.reference })
+  }
+
+  async receivePurchase(purchaseId: string, lines: ReceptionLine[], at?: string) {
+    this.require('purchases.receive')
+    const p = this.db.purchases.find((x) => x.id === purchaseId)!
+    if (p.status === 'received' || p.status === 'cancelled') throw new BusinessError('Achat déjà clôturé')
+    const subtotal = p.items.reduce((a, i) => a + i.qtyOrdered * i.unitCost, 0)
+    const ratio = subtotal > 0 ? (p.shippingFees + p.otherFees) / subtotal : 0
+    // Validation complète avant toute écriture (tout ou rien)
+    for (const l of lines) {
+      const it = p.items.find((x) => x.id === l.purchaseItemId)
+      if (!it) throw new BusinessError("Ligne d'achat introuvable")
+      if (l.quantity <= 0 || it.qtyReceived + l.quantity > it.qtyOrdered) throw new BusinessError(`Quantité reçue invalide (commandé ${it.qtyOrdered}, déjà reçu ${it.qtyReceived})`)
+      const v = this.db.variants.find((x) => x.id === it.variantId)!
+      if (this.db.products.find((x) => x.id === v.productId)!.isSerialized) {
+        if (l.serials.length !== l.quantity) throw new BusinessError(`Produit sérialisé : ${l.quantity} IMEI / n° de série attendus`)
+        for (const s of l.serials) {
+          if (!s.imei1 && !s.serialNumber) throw new BusinessError('IMEI ou numéro de série obligatoire')
+          for (const imei of [s.imei1, s.imei2].filter(Boolean) as string[]) {
+            if (!/^\d{15}$/.test(imei)) throw new BusinessError(`IMEI invalide (15 chiffres) : ${imei}`)
+            if (this.db.serials.some((x) => x.imei1 === imei || x.imei2 === imei)) throw new BusinessError(`IMEI déjà enregistré : ${imei}`)
+          }
+        }
+      }
+    }
+    const when = at ?? new Date().toISOString()
+    for (const l of lines) {
+      const it = p.items.find((x) => x.id === l.purchaseItemId)!
+      const landed = Math.round(it.unitCost * (1 + ratio))
+      const v = this.db.variants.find((x) => x.id === it.variantId)!
+      if (this.db.products.find((x) => x.id === v.productId)!.isSerialized) {
+        for (const s of l.serials) {
+          const id = uid()
+          this.db.serials.push({ id, variantId: v.id, imei1: s.imei1 || null, imei2: s.imei2 || null, serialNumber: s.serialNumber || null,
+            condition: v.condition, unitCost: landed, status: 'available', receivedAt: when, supplierId: p.supplierId })
+          this.addMovement({ variantId: v.id, serialId: id, type: 'purchase_in', quantity: 1, unitCost: landed, reason: 'Réception fournisseur', reference: p.reference, occurredAt: when })
+        }
+      } else {
+        this.addMovement({ variantId: v.id, serialId: null, type: 'purchase_in', quantity: l.quantity, unitCost: landed, reason: 'Réception fournisseur', reference: p.reference, occurredAt: when })
+      }
+      it.qtyReceived += l.quantity; it.landedUnitCost = landed
+    }
+    p.status = p.items.every((i) => i.qtyReceived >= i.qtyOrdered) ? 'received' : 'partially_received'
+    this.save()
+  }
+
+  async paySupplier(purchaseId: string, method: PaymentMethod, accountId: string, amount: number, _ref?: string, at?: string) {
+    this.require('purchases.pay')
+    const p = this.db.purchases.find((x) => x.id === purchaseId)!
+    const due = this.purchaseTotal(p) - p.amountPaid
+    if (p.status === 'cancelled') throw new BusinessError('Achat annulé')
+    if (amount <= 0 || amount > due) throw new BusinessError(`Montant invalide : reste dû ${due.toLocaleString('fr-FR')} FCFA`)
+    const when = at ?? new Date().toISOString()
+    this.db.payments.push({ id: uid(), saleId: null, purchaseId, method, accountId, amount, paidAt: when })
+    this.db.accountTx.push({ id: uid(), accountId, amount: -amount, occurredAt: when, kind: 'purchase_payment' })
+    p.amountPaid += amount; this.save()
+  }
+
+  async cancelPurchase(purchaseId: string, reason: string) {
+    this.require('purchases.manage')
+    if (!reason.trim()) throw new BusinessError('Motif obligatoire')
+    const p = this.db.purchases.find((x) => x.id === purchaseId)!
+    if (p.status === 'received' || p.status === 'cancelled') throw new BusinessError('Achat déjà clôturé')
+    if (p.items.some((i) => i.qtyReceived > 0) || p.amountPaid !== 0) {
+      throw new BusinessError('Achat déjà partiellement reçu ou payé : annulation impossible, passez par un retour fournisseur')
+    }
+    p.status = 'cancelled'; p.notes = [p.notes, `Annulé : ${reason}`].filter(Boolean).join('\n'); this.save()
+  }
+
+  /** Jeu de données : fournisseurs et achats récents (dont un partiellement reçu, avec dette) */
+  seedPurchasing() {
+    const sup = (name: string, country: string, phone: string, contactName: string) => {
+      const s: Supplier = { id: uid(), name, contactName, phone, email: null, address: null, country, notes: null }
+      this.db.suppliers.push(s); return s.id
+    }
+    const dubai = sup('Gulf Mobile Trading', 'Émirats arabes unis', '+971 4 000 0000', 'Ahmed')
+    const local = sup('Abidjan Tech Distribution', "Côte d'Ivoire", '01 02 03 04 05', 'M. Yao')
+    sup('Shenzhen Accessories Co.', 'Chine', '+86 755 0000 0000', 'Lily')
+    const v = (sku: string) => this.db.variants.find((x) => x.sku.startsWith(sku))!
+    const acc = (type: string) => this.db.accounts.find((a) => a.accountType === type)!.id
+    const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
+    const rnd = mulberry32(99)
+    const imeis = (n: number) => Array.from({ length: n }, () => ({ imei1: '35' + Array.from({ length: 13 }, () => Math.floor(rnd() * 10)).join('') }))
+
+    // 1. Achat Dubaï reçu et soldé
+    const a = this.db.purchases.length
+    void this.createPurchase({ supplierId: dubai, shippingFees: 85000, otherFees: 40000, supplierInvoiceRef: 'GMT-2026-1182',
+      items: [{ variantId: v('IPHONE14').id, quantity: 3, unitCost: 318000 }, { variantId: v('IPHONE13').id, quantity: 3, unitCost: 200000 }] }, days(20))
+    const p1 = this.db.purchases[a]
+    void this.receivePurchase(p1.id, p1.items.map((i) => ({ purchaseItemId: i.id, quantity: i.qtyOrdered, serials: imeis(i.qtyOrdered) })), days(14))
+    void this.paySupplier(p1.id, 'bank_transfer', acc('bank'), this.purchaseTotal(p1), undefined, days(14))
+
+    // 2. Achat local partiellement reçu, acompte versé → dette fournisseur
+    void this.createPurchase({ supplierId: local, shippingFees: 15000, otherFees: 0, supplierInvoiceRef: 'ATD-4471',
+      items: [{ variantId: v('GALAXYA55').id, quantity: 4, unitCost: 188000 }, { variantId: v('AIRPODSPRO').id, quantity: 6, unitCost: 124000 }] }, days(6))
+    const p2 = this.db.purchases[a + 1]
+    void this.receivePurchase(p2.id, [{ purchaseItemId: p2.items[1].id, quantity: 6, serials: [] }], days(4))
+    void this.paySupplier(p2.id, 'wave', acc('wave'), 500000, undefined, days(4))
+
+    // 3. Commande en attente de livraison
+    void this.createPurchase({ supplierId: dubai, shippingFees: 60000, otherFees: 0, expectedAt: days(-5).slice(0, 10),
+      items: [{ variantId: v('IPHONE15PR-128').id, quantity: 4, unitCost: 510000 }] }, days(2))
+  }
+
+  // -- Équipe ------------------------------------------------------------------
+  async listEmployees() { this.require('employees.view'); return delay(this.db.employees) }
+  async listRoles(): Promise<Role[]> { return delay((Object.keys(ROLES) as RoleCode[]).map((r) => ({ id: r, code: r, name: ROLES[r].name }))) }
+  async inviteEmployee(i: InviteEmployeeInput) {
+    this.require('employees.manage')
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(i.email)) throw new BusinessError('Adresse e-mail invalide')
+    if (!i.fullName.trim() || !i.jobTitle.trim()) throw new BusinessError('Nom et fonction obligatoires')
+    if (i.roleId === 'admin' && !this.can('settings.roles')) throw new BusinessError('Seule la direction peut créer un compte Directeur')
+    // Mode démo : aucun e-mail n'est envoyé ; le compte apparaît dans la liste.
+    this.db.employees.push({ id: uid(), profileId: `invite-${uid()}`, fullName: i.fullName, phone: i.phone ?? null, jobTitle: i.jobTitle,
+      hiredAt: i.hiredAt ?? null, status: 'active', roleName: ROLES[i.roleId as RoleCode]?.name ?? null, commissionRate: i.commissionRate })
+    this.save()
+  }
+  async setEmployeeActive(employeeId: string, active: boolean) {
+    this.require('employees.manage')
+    const e = this.db.employees.find((x) => x.id === employeeId)!
+    if (e.profileId === this.session?.userId) throw new BusinessError('Vous ne pouvez pas suspendre votre propre compte')
+    e.status = active ? 'active' : 'suspended'; this.save()
   }
 
   async searchDevice(q: string): Promise<DeviceSearchResult[]> {
@@ -536,6 +747,9 @@ function seed(): DemoDb {
     version: 1,
     categories: cats.map(([name, slug, ser]) => ({ id: uid(), name, slug, isSerializedDefault: ser })),
     products: [], variants: [], serials: [], movements: [], customers: [], sales: [], payments: [], warranties: [], expenses: [],
+    suppliers: [], purchases: [],
+    employees: (Object.keys(DEMO_USERS) as RoleCode[]).map((r) => ({ id: uid(), profileId: `demo-${r}`, fullName: DEMO_USERS[r],
+      phone: null, jobTitle: ROLES[r].name, hiredAt: null, status: 'active' as const, roleName: ROLES[r].name, commissionRate: r === 'cashier' || r === 'sales_lead' ? 5 : 0 })),
     accounts: [
       { id: uid(), name: 'Caisse boutique', accountType: 'cash' }, { id: uid(), name: 'Orange Money', accountType: 'orange_money' },
       { id: uid(), name: 'MTN MoMo', accountType: 'mtn_momo' }, { id: uid(), name: 'Wave', accountType: 'wave' },
@@ -617,5 +831,6 @@ function seed(): DemoDb {
   db.customers[0].birthDate = `1992-${new Date().toISOString().slice(5, 10)}`
   db.accountTx.push(...db.accounts.map((a) => ({ id: uid(), accountId: a.id, amount: a.accountType === 'bank' ? 2_500_000 : a.accountType === 'cash' ? 300_000 : 0, occurredAt: daysAgo(95), kind: 'opening' })).filter((t) => t.amount))
   api.seedHistory(floor)
+  api.seedPurchasing()
   return db
 }

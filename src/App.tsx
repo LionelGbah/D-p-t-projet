@@ -8,6 +8,8 @@ import Login from './pages/Login'
 import Planned from './pages/Planned'
 import POS from './pages/POS'
 import Products from './pages/Products'
+import Purchases from './pages/Purchases'
+import Team from './pages/Team'
 import Sales from './pages/Sales'
 import Stock from './pages/Stock'
 import Warranties from './pages/Warranties'
@@ -32,6 +34,8 @@ export default function App() {
         <Route path="produits" element={<Guard perm={perm('/produits')}><Products /></Guard>} />
         <Route path="stock" element={<Guard perm={perm('/stock')}><Stock /></Guard>} />
         <Route path="clients" element={<Guard perm={perm('/clients')}><Customers /></Guard>} />
+        <Route path="achats" element={<Guard perm={perm('/achats')}><Purchases /></Guard>} />
+        <Route path="equipe" element={<Guard perm={perm('/equipe')}><Team /></Guard>} />
         <Route path="garanties" element={<Guard perm={perm('/garanties')}><Warranties /></Guard>} />
         {NAV.filter((n) => n.phase).map((n) => (
           <Route key={n.to} path={n.to.slice(1)} element={<Guard perm={n.perm}><Planned item={n} /></Guard>} />

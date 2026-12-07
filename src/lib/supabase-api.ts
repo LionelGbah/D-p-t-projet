@@ -7,8 +7,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { Api } from './api'
 import type {
   Category, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
-  FinancialAccount, NewProductInput, PaymentMethod, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session,
-  StockMovement, VariantStock,
+  CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
+  ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
+  VariantStock,
 } from './types'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -191,6 +192,114 @@ export class SupabaseApi implements Api {
 
   async addSalePayment(saleId: string, method: PaymentMethod, accountId: string, amount: number) {
     unwrap(await this.sb.rpc('add_sale_payment', { p_sale_id: saleId, p_method: method, p_account_id: accountId, p_amount: amount }))
+  }
+
+  async getCustomer(id: string): Promise<CustomerDetail> {
+    const all = await this.listCustomers()
+    const c = all.find((x) => x.id === id)
+    if (!c) throw new Error('Client introuvable')
+    const sales = unwrap(await this.sb.from('sales').select(this.saleSelect).eq('customer_id', id).order('sold_at', { ascending: false })) as Row[]
+    const w = unwrap(await this.sb.from('warranties').select('number, expires_at, status, serial:serial_numbers(imei1), item:sale_items(description)')
+      .eq('customer_id', id).order('expires_at', { ascending: false })) as Row[]
+    const today = new Date().toISOString().slice(0, 10)
+    return { ...c, sales: sales.map((r) => this.toSummary(r)),
+      warranties: w.map((x) => ({ number: x.number, description: x.item?.description ?? '', imei: x.serial?.imei1 ?? null, expiresAt: x.expires_at,
+        status: x.status === 'active' && x.expires_at < today ? 'expired' : x.status })) }
+  }
+
+  // -- Phase 2 : achats & fournisseurs ---------------------------------------
+  private toSupplier(r: Row): Supplier {
+    return { id: r.id, name: r.name, contactName: r.contact_name, phone: r.phone, email: r.email, address: r.address, country: r.country, notes: r.notes }
+  }
+
+  async listSuppliers(): Promise<SupplierWithStats[]> {
+    const rows = unwrap(await this.sb.from('suppliers').select('*').eq('is_active', true).order('name')) as Row[]
+    const bal = unwrap(await this.sb.from('v_supplier_balances').select('*')) as Row[]
+    return rows.map((r) => {
+      const b = bal.find((x) => x.supplier_id === r.id)
+      return { ...this.toSupplier(r), purchasesCount: Number(b?.purchases_count ?? 0), totalPurchased: Number(b?.total_purchased ?? 0),
+        balanceDue: Number(b?.balance_due ?? 0), lastPurchaseAt: b?.last_purchase_at ?? null }
+    })
+  }
+
+  async saveSupplier(s: Omit<Supplier, 'id'> & { id?: string }): Promise<Supplier> {
+    const row = { name: s.name, contact_name: s.contactName, phone: s.phone, email: s.email, address: s.address, country: s.country, notes: s.notes }
+    const r: Row = s.id
+      ? unwrap(await this.sb.from('suppliers').update(row).eq('id', s.id).select('*').single())
+      : unwrap(await this.sb.from('suppliers').insert({ ...row, org_id: await this.orgId() }).select('*').single())
+    return this.toSupplier(r)
+  }
+
+  private purchaseSelect = `id, reference, supplier_id, status, ordered_at, expected_at, supplier_invoice_ref, subtotal, shipping_fees,
+    other_fees, total, amount_paid, balance_due, notes, supplier:suppliers(name)`
+
+  private toPurchase(r: Row): PurchaseSummary {
+    return { id: r.id, reference: r.reference, supplierId: r.supplier_id, supplierName: r.supplier?.name ?? '', status: r.status,
+      orderedAt: r.ordered_at, expectedAt: r.expected_at, supplierInvoiceRef: r.supplier_invoice_ref, total: Number(r.total),
+      amountPaid: Number(r.amount_paid), balanceDue: Number(r.balance_due) }
+  }
+
+  async listPurchases() {
+    const rows = unwrap(await this.sb.from('purchases').select(this.purchaseSelect).order('created_at', { ascending: false }).limit(300)) as Row[]
+    return rows.map((r) => this.toPurchase(r))
+  }
+
+  async getPurchase(id: string): Promise<PurchaseDetail> {
+    const r = unwrap(await this.sb.from('purchases').select(`${this.purchaseSelect},
+      items:purchase_items(id, variant_id, qty_ordered, qty_received, unit_cost, landed_unit_cost,
+        variant:product_variants(sku, storage, color, product:products(name, is_serialized))),
+      payments(method, amount, paid_at, account:financial_accounts(name))`).eq('id', id).single()) as Row
+    return { ...this.toPurchase(r), subtotal: Number(r.subtotal), shippingFees: Number(r.shipping_fees), otherFees: Number(r.other_fees), notes: r.notes,
+      items: (r.items as Row[]).map((i) => ({ id: i.id, variantId: i.variant_id,
+        label: [i.variant?.product?.name, i.variant?.storage, i.variant?.color].filter(Boolean).join(' · '), sku: i.variant?.sku ?? '',
+        isSerialized: !!i.variant?.product?.is_serialized, qtyOrdered: i.qty_ordered, qtyReceived: i.qty_received,
+        unitCost: Number(i.unit_cost), landedUnitCost: i.landed_unit_cost == null ? null : Number(i.landed_unit_cost) })),
+      payments: (r.payments as Row[]).map((p) => ({ method: p.method, amount: Number(p.amount), paidAt: p.paid_at, accountName: p.account?.name ?? '' })) }
+  }
+
+  async createPurchase(i: NewPurchaseInput) {
+    const r = unwrap(await this.sb.rpc('create_purchase', { p: { supplier_id: i.supplierId, ordered_at: i.orderedAt ?? null,
+      expected_at: i.expectedAt ?? null, supplier_invoice_ref: i.supplierInvoiceRef ?? null, shipping_fees: i.shippingFees,
+      other_fees: i.otherFees, notes: i.notes ?? null,
+      items: i.items.map((x) => ({ variant_id: x.variantId, quantity: x.quantity, unit_cost: x.unitCost })) } })) as Row
+    return { purchaseId: r.purchase_id as string, reference: r.reference as string }
+  }
+
+  async receivePurchase(purchaseId: string, lines: ReceptionLine[]) {
+    unwrap(await this.sb.rpc('receive_purchase', { p_purchase_id: purchaseId, p_lines: lines.map((l) => ({ purchase_item_id: l.purchaseItemId,
+      quantity: l.quantity, serials: l.serials.map((s) => ({ imei1: s.imei1, imei2: s.imei2, serial_number: s.serialNumber })) })) }))
+  }
+
+  async paySupplier(purchaseId: string, method: PaymentMethod, accountId: string, amount: number, externalReference?: string) {
+    unwrap(await this.sb.rpc('pay_supplier', { p_purchase_id: purchaseId, p_method: method, p_account_id: accountId, p_amount: amount,
+      p_external_reference: externalReference ?? null }))
+  }
+
+  async cancelPurchase(purchaseId: string, reason: string) {
+    unwrap(await this.sb.rpc('cancel_purchase', { p_purchase_id: purchaseId, p_reason: reason }))
+  }
+
+  // -- Équipe ------------------------------------------------------------------
+  async listEmployees(): Promise<Employee[]> {
+    const rows = unwrap(await this.sb.from('employees').select('*, profile:profiles(is_active, role:roles(name))').order('full_name')) as Row[]
+    return rows.map((r) => ({ id: r.id, profileId: r.profile_id, fullName: r.full_name, phone: r.phone, jobTitle: r.job_title, hiredAt: r.hired_at,
+      status: r.status, roleName: r.profile?.role?.name ?? null, commissionRate: Number(r.commission_rate) }))
+  }
+  async listRoles(): Promise<Role[]> {
+    return unwrap(await this.sb.from('roles').select('id, code, name').order('name')) as Role[]
+  }
+  async inviteEmployee(i: InviteEmployeeInput) {
+    const { data, error } = await this.sb.functions.invoke('invite-employee', { body: { email: i.email, full_name: i.fullName, phone: i.phone,
+      job_title: i.jobTitle, role_id: i.roleId, hired_at: i.hiredAt, commission_rate: i.commissionRate } })
+    if (error) {
+      const detail = await (error as { context?: Response }).context?.json?.().catch(() => null)
+      throw new Error(detail?.error ?? error.message)
+    }
+    if (data?.error) throw new Error(data.error)
+  }
+  async setEmployeeActive(employeeId: string, active: boolean) {
+    const e = unwrap(await this.sb.from('employees').update({ status: active ? 'active' : 'suspended' }).eq('id', employeeId).select('profile_id').single()) as Row
+    if (e.profile_id) unwrap(await this.sb.from('profiles').update({ is_active: active }).eq('id', e.profile_id))
   }
 
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {

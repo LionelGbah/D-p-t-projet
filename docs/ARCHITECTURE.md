@@ -101,10 +101,17 @@ Les rôles sont des données (`roles`, `role_permissions`) : la direction peut l
 Anti-doublons : contrainte unique `(org_id, channel, external_id)` sur `orders` et clé d'idempotence dans `integration_sync_log`.
 Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans le navigateur.
 
-## 6. Prochaines étapes techniques
+## 6. Achats (Phase 2)
 
-1. Edge Function `invite-employee` (clé `service_role` côté serveur) pour créer les comptes des employés depuis l'application.
-2. Écrans Achats & fournisseurs (Phase 2) : les fonctions `receive_purchase` et `pay_supplier` existent déjà.
-3. Écrans Finances (Phase 3) : `record_expense`, `transfer_funds` et `cancel_expense` existent déjà.
-4. Import Excel/CSV du catalogue.
-5. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).
+- Une commande (`create_purchase`) n'a aucun effet sur le stock ; seule la réception (`receive_purchase`) crée les mouvements, les IMEI et met à jour le coût moyen pondéré.
+- Les frais (transport, autres) sont répartis au prorata de la valeur des lignes : coût de revient = prix unitaire + part des frais.
+- Une fois une réception faite, les frais et les lignes reçues sont verrouillés (déclencheurs) ; `amount_paid` et `qty_received` ne sont modifiables que par les fonctions.
+- Annulation (`cancel_purchase`) possible seulement si rien n'a été reçu ni payé.
+- Les comptes des employés sont créés par l'Edge Function `invite-employee`, qui vérifie `employees.manage` avec le jeton de l'appelant ; attribuer le rôle Administrateur exige en plus `settings.roles`.
+
+## 7. Prochaines étapes techniques
+
+1. Écrans Finances (Phase 3) : `record_expense`, `transfer_funds` et `cancel_expense` existent déjà.
+2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
+3. Import Excel/CSV du catalogue.
+4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).

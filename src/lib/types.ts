@@ -187,3 +187,87 @@ export interface DeviceSearchResult {
   warrantyExpiresAt: string | null
   warrantyStatus: string | null
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2 — Achats & fournisseurs, fiche client
+// ---------------------------------------------------------------------------
+export type PurchaseStatus = 'draft' | 'ordered' | 'partially_received' | 'received' | 'cancelled'
+
+export interface Supplier {
+  id: string
+  name: string
+  contactName: string | null
+  phone: string | null
+  email: string | null
+  address: string | null
+  country: string | null
+  notes: string | null
+}
+export interface SupplierWithStats extends Supplier { purchasesCount: number; totalPurchased: number; balanceDue: number; lastPurchaseAt: string | null }
+
+export interface PurchaseSummary {
+  id: string
+  reference: string
+  supplierId: string
+  supplierName: string
+  status: PurchaseStatus
+  orderedAt: string | null
+  expectedAt: string | null
+  supplierInvoiceRef: string | null
+  total: number
+  amountPaid: number
+  balanceDue: number
+}
+
+export interface PurchaseItem {
+  id: string
+  variantId: string
+  label: string
+  sku: string
+  isSerialized: boolean
+  qtyOrdered: number
+  qtyReceived: number
+  unitCost: number
+  landedUnitCost: number | null
+}
+
+export interface PurchaseDetail extends PurchaseSummary {
+  subtotal: number
+  shippingFees: number
+  otherFees: number
+  notes: string | null
+  items: PurchaseItem[]
+  payments: { method: PaymentMethod; amount: number; paidAt: string; accountName: string }[]
+}
+
+export interface NewPurchaseInput {
+  supplierId: string
+  orderedAt?: string
+  expectedAt?: string
+  supplierInvoiceRef?: string
+  shippingFees: number
+  otherFees: number
+  notes?: string
+  items: { variantId: string; quantity: number; unitCost: number }[]
+}
+
+export interface ReceptionLine { purchaseItemId: string; quantity: number; serials: SerialInput[] }
+
+export interface CustomerDetail extends Customer, CustomerStats {
+  sales: SaleSummary[]
+  warranties: { number: string; description: string; imei: string | null; expiresAt: string; status: string }[]
+}
+
+export interface Employee {
+  id: string
+  profileId: string | null
+  fullName: string
+  phone: string | null
+  jobTitle: string
+  hiredAt: string | null
+  status: 'active' | 'suspended' | 'left'
+  roleName: string | null
+  commissionRate: number
+}
+export interface Role { id: string; code: RoleCode | string; name: string }
+export interface InviteEmployeeInput { email: string; fullName: string; phone?: string; jobTitle: string; roleId: string; hiredAt?: string; commissionRate: number }

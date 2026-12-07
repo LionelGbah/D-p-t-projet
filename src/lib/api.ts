@@ -1,7 +1,8 @@
 import type {
   Category, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
-  FinancialAccount, NewProductInput, PaymentMethod, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session,
-  StockMovement, VariantStock,
+  CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
+  ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
+  VariantStock,
 } from './types'
 
 /**
@@ -35,6 +36,24 @@ export interface Api {
   getSale(id: string): Promise<SaleDetail>
   cancelSale(id: string, reason: string): Promise<void>
   addSalePayment(saleId: string, method: PaymentMethod, accountId: string, amount: number): Promise<void>
+
+  getCustomer(id: string): Promise<CustomerDetail>
+
+  // Phase 2 — achats & fournisseurs
+  listSuppliers(): Promise<SupplierWithStats[]>
+  saveSupplier(s: Omit<Supplier, 'id'> & { id?: string }): Promise<Supplier>
+  listPurchases(): Promise<PurchaseSummary[]>
+  getPurchase(id: string): Promise<PurchaseDetail>
+  createPurchase(input: NewPurchaseInput): Promise<{ purchaseId: string; reference: string }>
+  receivePurchase(purchaseId: string, lines: ReceptionLine[]): Promise<void>
+  paySupplier(purchaseId: string, method: PaymentMethod, accountId: string, amount: number, externalReference?: string): Promise<void>
+  cancelPurchase(purchaseId: string, reason: string): Promise<void>
+
+  // Équipe : comptes employés (création via l'Edge Function invite-employee)
+  listEmployees(): Promise<Employee[]>
+  listRoles(): Promise<Role[]>
+  inviteEmployee(input: InviteEmployeeInput): Promise<void>
+  setEmployeeActive(employeeId: string, active: boolean): Promise<void>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

@@ -1,0 +1,111 @@
+# IDEBA OS — Architecture et règles de gestion (Phase 0)
+
+Ce document consigne les décisions prises pour répondre au cahier des charges v1.0. Elles sont à valider par la direction.
+
+## 1. Principes
+
+| Exigence du cahier des charges | Mise en œuvre |
+|---|---|
+| Vente = transaction cohérente (§5.3) | Fonction SQL `create_sale` : tout ou rien (vente, lignes, sortie de stock, IMEI, paiements, trésorerie, garanties). |
+| Stock jamais négatif | Contrôle avant insertion de chaque mouvement + contrainte `CHECK (on_hand >= 0)` + verrouillage des lignes (`FOR UPDATE`) contre les ventes simultanées. |
+| Pas de suppression silencieuse | `stock_movements`, `payments`, `account_transactions`, `audit_logs` sont en écriture seule (déclencheur qui refuse UPDATE/DELETE). Ventes et dépenses : annulation, jamais suppression. |
+| Annulation = opérations inverses | `cancel_sale` : entrée de stock inverse, IMEI remis disponible, remboursement sur le compte d'origine, garanties annulées, motif obligatoire. |
+| Permissions vérifiées côté serveur | Chaque fonction métier appelle `require_permission(...)` ; la RLS filtre toutes les lectures par organisation et permission. |
+| Données sensibles non exposées | Coûts d'achat et marges masqués par privilèges de colonnes ; exposés seulement via des vues filtrées (`v_variant_stock`, `v_sales_finance`) aux profils autorisés. |
+| CA ≠ bénéfice ≠ trésorerie | Trois notions distinctes : `sales.total` (date de vente), `payments` (date d'encaissement), `account_transactions` (soldes). La marge = CA − coût réel des produits vendus. |
+| Virements internes neutres | `transfer_funds` : deux écritures liées (`transfer_group`), ni revenu ni dépense. |
+| Multisite futur | `org_id` et `store_id` sur toutes les entités ; une seule boutique active en V1. |
+| Journal d'audit | Déclencheur générique sur les tables sensibles + actions métier (`sale.create`, `sale.cancel`, `stock.adjust`…). |
+
+## 2. Modèle de données
+
+25 tables prévues au cahier des charges, plus quelques tables de soutien (`stores`, `role_permissions`, `price_history`, `stock_levels`,
+`stock_reservations`, `inventory_counts`, `expense_categories`, `warranty_rules`, `order_items`, `order_status_history`,
+`sales_targets`, `tasks`, `integration_sync_log`, `document_counters`).
+
+```mermaid
+erDiagram
+  products ||--|{ product_variants : "décliné en"
+  categories ||--o{ products : classe
+  product_variants ||--o{ serial_numbers : "IMEI / série"
+  product_variants ||--o{ stock_movements : trace
+  product_variants ||--o{ stock_levels : "stock par boutique"
+  suppliers ||--o{ purchases : fournit
+  purchases ||--|{ purchase_items : contient
+  purchase_items ||--o{ serial_numbers : "reçus"
+  customers ||--o{ sales : achète
+  sales ||--|{ sale_items : contient
+  sale_items }o--o| serial_numbers : "appareil vendu"
+  sales ||--o{ payments : "encaissée par"
+  payments }o--|| financial_accounts : "sur le compte"
+  financial_accounts ||--o{ account_transactions : mouvements
+  sale_items ||--o| warranties : "garantie auto"
+  warranties ||--o{ service_tickets : SAV
+  orders ||--o| sales : "devient"
+  profiles }o--|| roles : a
+  roles ||--o{ role_permissions : accorde
+```
+
+### Choix structurants
+
+- **Stock porté par la variante** (iPhone 15 Pro · 256 Go · Titane · Quasi neuf = une variante, avec son SKU et son prix).
+- **Coût réel** :
+  - appareils sérialisés : coût de l'IMEI précis vendu (prix d'achat individuel + quote-part des frais) ;
+  - autres produits : coût moyen pondéré, recalculé à chaque entrée.
+- **Frais d'approche** (transport, douane…) répartis au prorata de la valeur des lignes à la réception (`receive_purchase`).
+- **Montants en FCFA entiers** (`numeric(14,0)`) : pas de centimes, pas d'erreurs d'arrondi flottant.
+- **Références uniques** par type et par année : `VTE-2026-000123`, `GAR-…`, `ENT-…`, `REG-…`, `DEP-…`, `VIR-…`.
+
+## 3. Règles de gestion retenues (à valider)
+
+| Règle | Valeur par défaut | Où la modifier |
+|---|---|---|
+| Remise maximale sans validation | 10 % du prix catalogue | `settings.sales.max_discount_percent` ; permission `sales.discount.override` |
+| Vente à crédit / avec acompte | Client identifié obligatoire + permission `sales.credit` (pas le caissier par défaut) | Rôles |
+| Garantie iPhone neuf | 12 mois (constructeur + boutique) | `warranty_rules` |
+| Garantie iPhone quasi neuf / seconde main | 3 mois / 1 mois | `warranty_rules` |
+| Garantie ordinateurs | 6 mois | `warranty_rules` |
+| Autres produits | 1 mois (règle par défaut) ; surcharge possible par produit | `warranty_rules`, `products.warranty_months` |
+| Seuil d'alerte stock | 2 par défaut, réglable par variante | Fiche produit |
+| Régularisation de stock | Justification obligatoire ; IMEI obligatoire pour un appareil | — |
+
+**Questions ouvertes pour la direction :**
+1. Durée exacte de la garantie complémentaire boutique sur les iPhone neufs scellés ?
+2. Le caissier peut-il accorder une remise, et jusqu'à combien ?
+3. Qui peut annuler une vente, et jusqu'à combien de jours après ?
+4. Taux de commission des vendeurs : sur le CA ou sur la marge ?
+5. TVA : l'entreprise y est-elle assujettie (le reçu doit-il la mentionner) ?
+
+## 4. Rôles par défaut (§4)
+
+| Permission clé | Directeur | Resp. commercial | Gest. stock | Caissier | Comptable |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Vendre / encaisser | ✓ | ✓ | | ✓ | encaisser |
+| Crédit, remise > plafond | ✓ | ✓ | | | |
+| Annuler une vente | ✓ | | | | |
+| Voir coûts et valeur du stock | ✓ | | ✓ | | ✓ |
+| Entrées / régularisations de stock | ✓ | | ✓ | | |
+| Finances, trésorerie, dépenses | ✓ | | | | ✓ |
+| Rôles, paramètres, audit | ✓ | | | | |
+
+Les rôles sont des données (`roles`, `role_permissions`) : la direction peut les modifier ou en créer, et accorder ou retirer une permission à une personne (`profile_permission_overrides`).
+
+## 5. Intégration Shopify (Phase 5) — source de vérité
+
+| Donnée | Source de vérité | Sens |
+|---|---|---|
+| Stock physique, coûts | IDEBA OS | IDEBA OS → Shopify (disponibilités) |
+| Catalogue, prix | IDEBA OS | IDEBA OS → Shopify |
+| Commandes web | Shopify (création) puis IDEBA OS (traitement) | Webhook Shopify → Edge Function → `orders` |
+| Statuts de commande | IDEBA OS | IDEBA OS → Shopify (expédition) |
+
+Anti-doublons : contrainte unique `(org_id, channel, external_id)` sur `orders` et clé d'idempotence dans `integration_sync_log`.
+Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans le navigateur.
+
+## 6. Prochaines étapes techniques
+
+1. Edge Function `invite-employee` (clé `service_role` côté serveur) pour créer les comptes des employés depuis l'application.
+2. Écrans Achats & fournisseurs (Phase 2) : les fonctions `receive_purchase` et `pay_supplier` existent déjà.
+3. Écrans Finances (Phase 3) : `record_expense`, `transfer_funds` et `cancel_expense` existent déjà.
+4. Import Excel/CSV du catalogue.
+5. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).

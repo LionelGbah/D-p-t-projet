@@ -1,0 +1,43 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import Layout, { NAV } from './components/Layout'
+import { Spinner } from './components/ui'
+import { useAuth } from './lib/auth'
+import Customers from './pages/Customers'
+import Dashboard from './pages/Dashboard'
+import Login from './pages/Login'
+import Planned from './pages/Planned'
+import POS from './pages/POS'
+import Products from './pages/Products'
+import Sales from './pages/Sales'
+import Stock from './pages/Stock'
+import Warranties from './pages/Warranties'
+
+function Guard({ perm, children }: { perm: string; children: React.ReactNode }) {
+  const { can } = useAuth()
+  return can(perm) ? <>{children}</> : <Navigate to="/" replace />
+}
+
+export default function App() {
+  const { session, loading } = useAuth()
+  if (loading) return <Spinner />
+  if (!session) return <Login />
+
+  const perm = (to: string) => NAV.find((n) => n.to === to)!.perm
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<Dashboard />} />
+        <Route path="caisse" element={<Guard perm={perm('/caisse')}><POS /></Guard>} />
+        <Route path="ventes" element={<Guard perm={perm('/ventes')}><Sales /></Guard>} />
+        <Route path="produits" element={<Guard perm={perm('/produits')}><Products /></Guard>} />
+        <Route path="stock" element={<Guard perm={perm('/stock')}><Stock /></Guard>} />
+        <Route path="clients" element={<Guard perm={perm('/clients')}><Customers /></Guard>} />
+        <Route path="garanties" element={<Guard perm={perm('/garanties')}><Warranties /></Guard>} />
+        {NAV.filter((n) => n.phase).map((n) => (
+          <Route key={n.to} path={n.to.slice(1)} element={<Guard perm={n.perm}><Planned item={n} /></Guard>} />
+        ))}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  )
+}

@@ -1,0 +1,11 @@
+{
+  "name": "IDEBA OS",
+  "short_name": "IDEBA OS",
+  "description": "Système de gestion centralisé de IDEBA TECH",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fb",
+  "theme_color": "#1d5fd6",
+  "lang": "fr",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

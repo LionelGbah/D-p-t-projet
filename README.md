@@ -61,6 +61,13 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 
 Reçus : deux modèles au choix (« Bandeau pro » et « Centré épuré »), mémorisés sur l'appareil. Pro forma : onglet **Ventes → Pro forma**, numérotation PF-AAAA-NNNNNN, validité 1 à 90 jours, lignes du catalogue ou hors catalogue ; aucun effet sur le stock ni la caisse, et seul le directeur peut proposer un prix sous le catalogue.
 
+## Phase d'essai
+
+- **[Guide de mise en service](docs/MISE-EN-SERVICE.md)** : base Supabase, authentification, compte du directeur, Edge Functions, Shopify, hébergement, sauvegardes, reprise des données et liste de contrôle.
+- **[Plan d'essai](docs/PLAN-ESSAI.md)** : trois semaines (dont une en parallèle du cahier), routine quotidienne, scénarios par rôle, critères d'acceptation, journal des anomalies et décision finale.
+- **Reprise des données** : **Produits → Importer** (catalogue et stock d'ouverture avec IMEI) et **Clients → Importer**. Le fichier CSV est d'abord vérifié ligne par ligne sans rien écrire ; l'import est ensuite « tout ou rien ». Un modèle est téléchargeable dans chaque fenêtre ; Excel (séparateur `;`) et les guillemets sont acceptés.
+- Les reçus, bons de dépôt et pro forma reprennent les coordonnées saisies dans **Paramètres → Entreprise**.
+
 ## Démarrage rapide (mode démonstration)
 
 Aucun serveur requis : les données fictives sont générées dans le navigateur.
@@ -101,7 +108,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **206 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **222 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres, 16 pour les imports CSV) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
@@ -113,7 +120,8 @@ CRM : anniversaires du jour et à venir, offre refusée sans accord du client, r
 pro forma : prix sous catalogue refusé au caissier, validité bornée, document non modifiable, aucun mouvement de stock ni vente créés ;
 SAV : garantie détectée par l'IMEI, intervention sous garantie jamais facturée, exclusion motivée, geste commercial réservé au directeur, étapes dans l'ordre, restitution réglée intégralement et entrée en trésorerie, dossier clos non modifiable, historique de l'appareil ;
 commandes : client ou contact obligatoire, adresse exigée hors retrait boutique, stock et IMEI réservés à la confirmation puis libérés à l'annulation, livreur obligatoire, historique complet, encaissement limité au total, import Shopify idempotent et réservé au serveur, article inconnu à associer avant confirmation ;
-équipe et paramètres : un objectif par vendeur et par mois, commission = taux × marge, rapports cohérents (jour = canal = vendeur = total, produits = catégories, stock au coût), marges masquées sans `reports.finance`, plafond de remise borné, règles de garantie bornées, rôle Directeur non modifiable, dernier administrateur protégé, changements de droits et de commission tracés avec auteur et anciennes valeurs, journal d'audit non supprimable et cloisonné par organisation.
+équipe et paramètres : un objectif par vendeur et par mois, commission = taux × marge, rapports cohérents (jour = canal = vendeur = total, produits = catégories, stock au coût), marges masquées sans `reports.finance`, plafond de remise borné, règles de garantie bornées, rôle Directeur non modifiable, dernier administrateur protégé, changements de droits et de commission tracés avec auteur et anciennes valeurs, journal d'audit non supprimable et cloisonné par organisation ;
+imports CSV : vérification sans écriture, import tout ou rien, SKU et IMEI en double refusés, quantité cohérente avec les IMEI, coût obligatoire pour le stock d'ouverture, clients déjà connus ignorés.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure

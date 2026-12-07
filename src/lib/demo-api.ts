@@ -15,6 +15,7 @@ import type {
   DeviceEvent, DeviceHistory, NewOrderInput, OrderDetail, OrderHistory, OrderStatus, OrderSummary, SalePaymentInput, Delivery, NewServiceTicketInput, ServiceTicket, ServiceTicketDetail, ServiceTicketEvent, TicketStatus, UpdateServiceTicketInput,
   AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
   TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
+  ImportCatalogReport, ImportCustomersReport, ImportError,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 import { money } from './format'
@@ -1278,6 +1279,117 @@ export class DemoApi implements Api {
     throw new BusinessError('Mode démonstration : la synchronisation Shopify n\'est disponible qu\'avec Supabase et les secrets Shopify configurés.')
   }
 
+  // -- Phase d'essai : imports (mêmes contrôles que import_catalog / import_customers)
+  async importCatalog(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCatalogReport> {
+    this.require('products.import')
+    if (!rows.length) throw new BusinessError('Fichier vide')
+    const errors: ImportError[] = []
+    const digits = (v?: string) => { const d = (v ?? '').replace(/[^0-9]/g, ''); return d === '' ? null : Number(d) }
+    const condOf = (v?: string): Condition | null | undefined => {
+      const k = (v ?? '').trim().toLowerCase()
+      if (['', 'neuf', 'new', 'scellé', 'scelle'].includes(k)) return 'new'
+      if (['quasi neuf', 'quasi-neuf', 'like_new', 'comme neuf'].includes(k)) return 'like_new'
+      if (['seconde main', 'occasion', 'used', 'reconditionné', 'reconditionne'].includes(k)) return 'used'
+      return null
+    }
+    const seenSku = new Set<string>(), seenImei = new Set<string>(), products = new Set<string>()
+    type Prep = { pkey: string; categoryId: string; brand: string; name: string; serialized: boolean; sku: string; barcode: string | null; storage: string | null; color: string | null; condition: Condition; price: number; promo: number | null; cost: number; alert: number; qty: number; imeis: string[] }
+    const prepared: Prep[] = []
+    let units = 0, imeis = 0, value = 0
+    rows.forEach((r, k) => {
+      const line = k + 2
+      const err = (message: string) => errors.push({ line, message })
+      const cat = this.db.categories.find((c) => c.name.toLowerCase() === (r.categorie ?? '').trim().toLowerCase() || c.slug === (r.categorie ?? '').trim().toLowerCase())
+      if (!cat) return err(`Catégorie inconnue : « ${r.categorie ?? ''} »`)
+      const name = (r.nom ?? '').trim(), sku = (r.sku ?? '').trim().toUpperCase()
+      if (!name) return err('Nom du produit manquant')
+      if (!sku) return err('Référence (SKU) manquante')
+      if (seenSku.has(sku)) return err(`SKU ${sku} en double dans le fichier`)
+      seenSku.add(sku)
+      if (this.db.variants.some((v) => v.sku.toUpperCase() === sku)) return err(`SKU ${sku} déjà au catalogue (le stock d'ouverture ne s'importe qu'une fois)`)
+      const condition = condOf(r.etat)
+      if (!condition) return err(`État inconnu : « ${r.etat} » (neuf, quasi neuf, seconde main)`)
+      const price = digits(r.prix_vente), promo = digits(r.prix_promo), cost = digits(r.cout) ?? 0
+      let qty = digits(r.quantite)
+      if (price == null) return err('Prix de vente manquant')
+      if (promo != null && promo >= price) return err('Prix promo supérieur ou égal au prix de vente')
+      const flag = (r.serialise ?? '').trim().toLowerCase()
+      const serialized = flag === 'oui' ? true : flag === 'non' ? false : cat.isSerializedDefault
+      const list = (r.imei ?? '').split(/[|,;\s]+/).filter(Boolean)
+      if (serialized) {
+        if (qty != null && qty !== list.length) return err(`Quantité ${qty} mais ${list.length} IMEI / n° de série fournis`)
+        qty = list.length
+        for (const x of list) {
+          if (/^\d+$/.test(x) && x.length !== 15) err(`IMEI ${x} invalide (15 chiffres attendus)`)
+          else if (seenImei.has(x)) err(`IMEI / n° de série ${x} en double dans le fichier`)
+          else if (this.db.serials.some((sn) => sn.imei1 === x || sn.imei2 === x || sn.serialNumber === x)) err(`IMEI / n° de série ${x} déjà enregistré`)
+          seenImei.add(x)
+        }
+      } else if (list.length) return err("IMEI fournis pour un produit non suivi à l'unité (colonne serialise = oui ?)")
+      qty ??= 0
+      if (qty > 0 && cost === 0) return err("Coût d'achat obligatoire pour le stock d'ouverture (marges justes)")
+      const pkey = `${cat.id}|${(r.marque ?? '').trim().toLowerCase()}|${name.toLowerCase()}`
+      products.add(pkey); units += qty; value += qty * cost; if (serialized) imeis += qty
+      prepared.push({ pkey, categoryId: cat.id, brand: (r.marque ?? '').trim(), name, serialized, sku, barcode: r.code_barres?.trim() || null,
+        storage: r.stockage?.trim() || null, color: r.couleur?.trim() || null, condition, price, promo, cost, alert: digits(r.seuil_alerte) ?? 2, qty, imeis: list })
+    })
+    const report = { lines: rows.length, products: products.size, variants: prepared.length, units, imeis, costValue: value, errors }
+    if (dryRun) return delay(report)
+    if (errors.length) throw new BusinessError(`Import annulé : ${errors.length} erreur(s), ex. ligne ${errors[0].line} : ${errors[0].message}`)
+    if (units > 0) this.require('stock.entry')
+    const pids = new Map<string, string>()
+    const ref = this.nextRef('ENT')
+    for (const x of prepared) {
+      let productId = pids.get(x.pkey)
+      if (!productId) {
+        productId = uid(); pids.set(x.pkey, productId)
+        this.db.products.push({ id: productId, name: x.name, brand: x.brand, categoryId: x.categoryId, isSerialized: x.serialized, warrantyMonths: null })
+      }
+      const variantId = uid()
+      this.db.variants.push({ id: variantId, productId, sku: x.sku, barcode: x.barcode, storage: x.storage, color: x.color, condition: x.condition,
+        salePrice: x.price, promoPrice: x.promo, costPrice: 0, alertThreshold: x.alert })
+      const reason = "Stock d'ouverture (import)"
+      if (x.serialized) for (const code of x.imeis) {
+        const id = uid(); const isImei = /^\d{15}$/.test(code)
+        this.db.serials.push({ id, variantId, imei1: isImei ? code : null, imei2: null, serialNumber: isImei ? null : code, condition: x.condition,
+          unitCost: x.cost, status: 'available', receivedAt: new Date().toISOString() })
+        this.addMovement({ variantId, serialId: id, type: 'opening', quantity: 1, unitCost: x.cost, reason, reference: ref })
+      } else if (x.qty > 0) this.addMovement({ variantId, serialId: null, type: 'opening', quantity: x.qty, unitCost: x.cost, reason, reference: ref })
+    }
+    this.logAudit('import.catalog', 'products', null, `${report.variants} référence(s), ${units} unité(s)`)
+    this.save()
+    return delay(report)
+  }
+
+  async importCustomers(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCustomersReport> {
+    this.require('customers.manage')
+    if (!rows.length) throw new BusinessError('Fichier vide')
+    const errors: ImportError[] = []
+    const seen = new Set<string>(); let skipped = 0
+    const ok: Customer[] = []
+    rows.forEach((r, k) => {
+      const line = k + 2
+      const phone = (r.telephone ?? '').replace(/[^0-9+]/g, '').replace(/^(\+225|00225)/, '')
+      if (!(r.nom ?? '').trim()) return errors.push({ line, message: 'Nom manquant' })
+      if (!/^\d{8,10}$/.test(phone)) return errors.push({ line, message: `Téléphone invalide : « ${r.telephone ?? ''} »` })
+      if (seen.has(phone)) return errors.push({ line, message: `Téléphone ${phone} en double dans le fichier` })
+      seen.add(phone)
+      const birth = (r.date_naissance ?? '').trim() || null
+      if (birth && (!/^\d{4}-\d{2}-\d{2}$/.test(birth) || isNaN(Date.parse(birth)))) return errors.push({ line, message: 'Date de naissance illisible (AAAA-MM-JJ)' })
+      if (birth && (birth > localDay(new Date()) || birth < '1900-01-01')) return errors.push({ line, message: 'Date de naissance impossible' })
+      if (this.db.customers.some((c) => c.phone === phone)) { skipped++; return }
+      ok.push({ id: uid(), firstName: r.prenom?.trim() || null, lastName: r.nom.trim(), phone, email: r.email?.trim() || null, commune: r.commune?.trim() || null,
+        birthDate: birth, notes: r.notes?.trim() || null, marketingOptIn: ['oui', 'yes', '1', 'true', 'x'].includes((r.consentement ?? '').trim().toLowerCase()) } as Customer)
+    })
+    const report = { lines: rows.length, created: ok.length, skipped, errors }
+    if (dryRun) return delay(report)
+    if (errors.length) throw new BusinessError(`Import annulé : ${errors.length} erreur(s), ex. ligne ${errors[0].line} : ${errors[0].message}`)
+    this.db.customers.push(...ok)
+    this.logAudit('import.customers', 'customers', null, `${ok.length} client(s)`)
+    this.save()
+    return delay(report)
+  }
+
   async searchDevice(q: string): Promise<DeviceSearchResult[]> {
     this.require('warranties.view')
     const query = q.trim()
@@ -1990,8 +2102,8 @@ function seedOrders(api: DemoApi) {
 }
 
 const DEFAULT_ORG: Omit<OrgSettings, 'maxDiscountPercent'> = {
-  name: 'IDEBA TECH', legalName: null, phone: '+225 07 00 00 00 00', email: null, address: 'Treichville, Abidjan',
-  taxId: null, slogan: "L'innovation à votre portée.", website: 'https://idebatech.com', receiptFooter: 'Merci pour votre confiance — IDEBA TECH',
+  name: 'IDEBA TECH', legalName: null, phone: '07 59 992 988', email: 'idebatech@gmail.com', address: 'Treichville – Marché Samsung, Abidjan',
+  taxId: null, slogan: "L'innovation à votre portée", website: 'https://idebatech.com', receiptFooter: 'Merci pour votre confiance — IDEBA TECH',
 }
 
 /** Phase 6 : règles de garantie nommées, objectifs du mois, journal d'audit initial. */

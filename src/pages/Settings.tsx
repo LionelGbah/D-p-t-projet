@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { conditionLabel, dateTime, money } from '../lib/format'
+import { applyOrgSettings } from '../lib/company'
 import { MODULE_LABEL } from '../lib/roles'
 import type { AuditEntry, Condition, OrgSettings, RoleDetail, WarrantyRule, WarrantyRuleInput } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
@@ -46,7 +47,7 @@ function Company() {
   const set = <K extends keyof OrgSettings>(k: K, v: OrgSettings[K]) => setF({ ...f, [k]: v })
   const save = async () => {
     setErr(null); setMsg(null)
-    try { await api.saveOrgSettings(f); setMsg('Paramètres enregistrés.') } catch (e) { setErr((e as Error).message) }
+    try { await api.saveOrgSettings(f); applyOrgSettings(f); setMsg('Paramètres enregistrés. Ils figurent désormais sur les reçus et documents.') } catch (e) { setErr((e as Error).message) }
   }
   return (
     <Card className="max-w-3xl space-y-5 p-5">

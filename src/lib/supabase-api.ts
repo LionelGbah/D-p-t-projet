@@ -13,7 +13,7 @@ import type {
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, NewProformaInput, Proforma,
   DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
   AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
-  TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
+  TeamMemberPerf, WarrantyRule, WarrantyRuleInput, ImportCatalogReport, ImportCustomersReport,
 } from './types'
 import { DEFAULT_CRM } from './offers'
 
@@ -556,6 +556,15 @@ export class SupabaseApi implements Api {
     }
     if (data?.error) throw new Error(data.error)
     return { updated: Number(data?.updated ?? 0), skipped: Array.isArray(data?.missing) ? data.missing.length : 0 }
+  }
+
+  async importCatalog(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCatalogReport> {
+    const r = unwrap(await this.sb.rpc('import_catalog', { p_rows: rows, p_dry_run: dryRun })) as Row
+    return { lines: r.lines, products: r.products, variants: r.variants, units: r.units, imeis: r.imeis, costValue: Number(r.cost_value), errors: r.errors }
+  }
+  async importCustomers(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCustomersReport> {
+    const r = unwrap(await this.sb.rpc('import_customers', { p_rows: rows, p_dry_run: dryRun })) as Row
+    return { lines: r.lines, created: r.created, skipped: r.skipped, errors: r.errors }
   }
 
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {

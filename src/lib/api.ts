@@ -6,7 +6,7 @@ import type {
   FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType, NewProformaInput, Proforma,
   DeviceHistory, NewServiceTicketInput, NewOrderInput, OrderDetail, OrderStatus, OrderSummary, SalePaymentInput, ServiceTicket, ServiceTicketDetail, UpdateServiceTicketInput,
   AuditEntry, EmployeeUpdate, OrgSettings, PermissionInfo, RoleDetail, SalesReport, SalesTargetInput, ServiceReport, StockReportRow, SyncLogEntry,
-  TeamMemberPerf, WarrantyRule, WarrantyRuleInput,
+  TeamMemberPerf, WarrantyRule, WarrantyRuleInput, ImportCatalogReport, ImportCustomersReport,
 } from './types'
 
 /**
@@ -126,6 +126,10 @@ export interface Api {
   listAudit(opts?: { limit?: number; before?: string; table?: string }): Promise<AuditEntry[]>
   listSyncLog(): Promise<SyncLogEntry[]>
   runShopifySync(): Promise<{ updated: number; skipped: number }>
+
+  // Phase d'essai — reprise des données (vérification puis import tout ou rien)
+  importCatalog(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCatalogReport>
+  importCustomers(rows: Record<string, string>[], dryRun: boolean): Promise<ImportCustomersReport>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

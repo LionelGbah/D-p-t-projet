@@ -613,3 +613,10 @@ export interface AuditEntry {
   id: string; createdAt: string; action: string; tableName: string | null; recordId: string | null; actorName: string | null; label: string | null
   changes: { field: string; old: unknown; new: unknown }[]
 }
+
+// ---------------------------------------------------------------------------
+// Phase d'essai — imports
+// ---------------------------------------------------------------------------
+export interface ImportError { line: number; message: string }
+export interface ImportCatalogReport { lines: number; products: number; variants: number; units: number; imeis: number; costValue: number; errors: ImportError[] }
+export interface ImportCustomersReport { lines: number; created: number; skipped: number; errors: ImportError[] }

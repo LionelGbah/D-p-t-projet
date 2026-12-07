@@ -1,3 +1,4 @@
+import { applyOrgSettings } from './company'
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { getApi, type Api } from './api'
 import type { RoleCode, Session } from './types'
@@ -25,6 +26,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try { setSession(await a.restoreSession()) } finally { setLoading(false) }
     })
   }, [])
+
+  // Coordonnées de l'entreprise pour les reçus et documents
+  useEffect(() => { if (api && session) api.getOrgSettings().then(applyOrgSettings).catch(() => {}) }, [api, session])
 
   const can = useCallback((p: string) => !!session?.permissions.includes(p), [session])
   const value: AuthCtx = {

@@ -1,4 +1,4 @@
-import { Cake, MessageCircle, Plus, Search } from 'lucide-react'
+import { Cake, FileUp, MessageCircle, Plus, Search } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
@@ -6,6 +6,8 @@ import { useApi, useAuth } from '../lib/auth'
 import { channelLabel, date, money } from '../lib/format'
 import type { Customer } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
+import { ImportModal } from '../components/ImportModal'
+import { CUSTOMER_ALIASES, CUSTOMER_COLUMNS, CUSTOMER_TEMPLATE } from '../lib/csv'
 import { downloadCsv } from './Products'
 import { ReceiptModal } from './Sales'
 import Birthdays, { channelFLabel, followupKindLabel } from './Birthdays'
@@ -36,6 +38,7 @@ function CustomerList({ onBirthdays }: { onBirthdays: () => void }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
 
   const [now] = useState(() => new Date())
@@ -56,6 +59,7 @@ function CustomerList({ onBirthdays }: { onBirthdays: () => void }) {
           {can('customers.export') && <Button variant="secondary" onClick={() => downloadCsv('clients.csv', [
             ['Prénom', 'Nom', 'Téléphone', 'Commune', 'Anniversaire', 'Achats', 'Total dépensé', 'Solde dû'],
             ...rows.map((c) => [c.firstName, c.lastName, c.phone, c.commune, c.birthDate, c.purchases, c.totalSpent, c.balanceDue])])}>Exporter</Button>}
+          {can('customers.manage') && <Button variant="secondary" onClick={() => setImporting(true)}><FileUp size={16} />Importer</Button>}
           {can('customers.manage') && <Button onClick={() => setCreating(true)}><Plus size={16} />Nouveau client</Button>}
         </>} />
 
@@ -94,6 +98,13 @@ function CustomerList({ onBirthdays }: { onBirthdays: () => void }) {
         )}
       </Card>
       {open && <CustomerModal id={open} onClose={() => setOpen(null)} onChanged={reload} />}
+      {importing && (
+        <ImportModal title="Importer des clients" columns={CUSTOMER_COLUMNS} aliases={CUSTOMER_ALIASES} dateColumns={['date_naissance']} template={CUSTOMER_TEMPLATE} templateName="modele-clients-ideba.csv"
+          intro={<p>Colonnes : <b>nom</b> et <b>telephone</b> obligatoires ; prenom, telephone2, email, commune, adresse, date_naissance (JJ/MM/AAAA), notes, consentement (oui = accepte les offres WhatsApp). Un numéro déjà connu est ignoré : les fiches existantes ne sont jamais écrasées.</p>}
+          run={(rows, dry) => api.importCustomers(rows, dry)}
+          summary={(r, done) => <p className="text-sm">{done ? 'Créés' : 'À créer'} : <b>{r.created}</b> client(s) · déjà connus (ignorés) : <b>{r.skipped}</b> · lignes lues : {r.lines}.</p>}
+          onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload() }} />
+      )}
       <Modal open={creating} onClose={() => setCreating(false)} title="Nouveau client">
         <NewCustomerForm onCreated={() => { setCreating(false); reload() }} />
       </Modal>

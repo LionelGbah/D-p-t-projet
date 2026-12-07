@@ -147,6 +147,8 @@ Circuit d'une commande (RPC uniquement, écritures directes révoquées) : `crea
 
 1. Échange d'appareil sous garantie avec sortie du stock de l'appareil de remplacement.
 2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
-3. Import Excel/CSV du catalogue.
-4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).
+3. ~~Import CSV du catalogue~~ : livré (`import_catalog`, `import_customers`, vérification sans écriture puis import tout ou rien).
+4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17) — voir `docs/MISE-EN-SERVICE.md`.
 5. Shopify : renvoyer le statut « expédiée » à Shopify et gérer les remboursements web.
+6. Image du cachet et de la signature sur les reçus et les pro forma.
+7. Mode hors ligne avec file d'attente des ventes.

@@ -4,6 +4,7 @@ import { Spinner } from './components/ui'
 import { useAuth } from './lib/auth'
 import Customers from './pages/Customers'
 import Dashboard from './pages/Dashboard'
+import Finance from './pages/Finance'
 import Login from './pages/Login'
 import Planned from './pages/Planned'
 import POS from './pages/POS'
@@ -35,6 +36,7 @@ export default function App() {
         <Route path="stock" element={<Guard perm={perm('/stock')}><Stock /></Guard>} />
         <Route path="clients" element={<Guard perm={perm('/clients')}><Customers /></Guard>} />
         <Route path="achats" element={<Guard perm={perm('/achats')}><Purchases /></Guard>} />
+        <Route path="finances" element={<Guard perm={perm('/finances')}><Finance /></Guard>} />
         <Route path="equipe" element={<Guard perm={perm('/equipe')}><Team /></Guard>} />
         <Route path="garanties" element={<Guard perm={perm('/garanties')}><Warranties /></Guard>} />
         {NAV.filter((n) => n.phase).map((n) => (

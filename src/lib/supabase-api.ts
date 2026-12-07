@@ -9,8 +9,10 @@ import type {
   Category, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
   CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
-  VariantStock,
+  VariantStock, AccountTransaction, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable,
 } from './types'
+import { DEFAULT_CRM } from './offers'
 
 type Row = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -126,7 +128,7 @@ export class SupabaseApi implements Api {
     return rows.map((r) => {
       const sales = (r.sales as Row[]).filter((s) => s.status === 'confirmed')
       return { id: r.id, firstName: r.first_name, lastName: r.last_name, phone: r.phone, email: r.email, commune: r.commune,
-        birthDate: r.birth_date, notes: r.notes, createdAt: r.created_at, purchases: sales.length,
+        birthDate: r.birth_date, notes: r.notes, marketingOptIn: !!r.marketing_opt_in, createdAt: r.created_at, purchases: sales.length,
         totalSpent: sales.reduce((a, s) => a + Number(s.total), 0),
         balanceDue: sales.reduce((a, s) => a + Number(s.total) - Number(s.amount_paid), 0),
         lastPurchaseAt: sales.map((s) => s.sold_at as string).sort().at(-1) ?? null }
@@ -135,9 +137,9 @@ export class SupabaseApi implements Api {
 
   async createCustomer(c: Omit<Customer, 'id' | 'createdAt'>): Promise<Customer> {
     const r = unwrap(await this.sb.from('customers').insert({ org_id: await this.orgId(), first_name: c.firstName, last_name: c.lastName,
-      phone: c.phone, email: c.email, commune: c.commune, birth_date: c.birthDate, notes: c.notes }).select('*').single()) as Row
+      phone: c.phone, email: c.email, commune: c.commune, birth_date: c.birthDate, notes: c.notes, marketing_opt_in: c.marketingOptIn }).select('*').single()) as Row
     return { id: r.id, firstName: r.first_name, lastName: r.last_name, phone: r.phone, email: r.email, commune: r.commune,
-      birthDate: r.birth_date, notes: r.notes, createdAt: r.created_at }
+      birthDate: r.birth_date, notes: r.notes, marketingOptIn: !!r.marketing_opt_in, createdAt: r.created_at }
   }
 
   async listAccounts(): Promise<FinancialAccount[]> {
@@ -202,7 +204,7 @@ export class SupabaseApi implements Api {
     const w = unwrap(await this.sb.from('warranties').select('number, expires_at, status, serial:serial_numbers(imei1), item:sale_items(description)')
       .eq('customer_id', id).order('expires_at', { ascending: false })) as Row[]
     const today = new Date().toISOString().slice(0, 10)
-    return { ...c, sales: sales.map((r) => this.toSummary(r)),
+    return { ...c, followups: await this.listFollowups(id), sales: sales.map((r) => this.toSummary(r)),
       warranties: w.map((x) => ({ number: x.number, description: x.item?.description ?? '', imei: x.serial?.imei1 ?? null, expiresAt: x.expires_at,
         status: x.status === 'active' && x.expires_at < today ? 'expired' : x.status })) }
   }
@@ -300,6 +302,142 @@ export class SupabaseApi implements Api {
   async setEmployeeActive(employeeId: string, active: boolean) {
     const e = unwrap(await this.sb.from('employees').update({ status: active ? 'active' : 'suspended' }).eq('id', employeeId).select('profile_id').single()) as Row
     if (e.profile_id) unwrap(await this.sb.from('profiles').update({ is_active: active }).eq('id', e.profile_id))
+  }
+
+  // -- Phase 3 : finances ----------------------------------------------------
+  async financeReport(from: Date, to: Date): Promise<FinanceReport> {
+    const d = unwrap(await this.sb.rpc('finance_report', { p_from: from.toISOString(), p_to: to.toISOString() })) as Row
+    const n = (k: string) => Number(d[k] ?? 0)
+    return {
+      revenue: n('revenue'), salesCount: n('sales_count'), deliveryFees: n('delivery_fees'), cogs: n('cogs'), grossMargin: n('gross_margin'),
+      operatingExpenses: n('operating_expenses'), supplyExpenses: n('supply_expenses'), otherIncome: n('other_income'),
+      operatingResult: n('operating_result'), netResult: n('net_result'), collected: n('collected'), disbursed: n('disbursed'),
+      cashAvailable: n('cash_available'), stockValue: n('stock_value'), receivables: n('receivables'), receivablesOverdue: n('receivables_overdue'), payables: n('payables'),
+      expensesByCategory: (d.expenses_by_category as Row[]).map((x) => ({ category: x.category, isCogs: x.is_cogs, amount: Number(x.amount) })),
+      receivablesAging: (d.receivables_aging as Row[]).map((x) => ({ bucket: x.bucket, amount: Number(x.amount), count: Number(x.count) })),
+      trend: (d.trend as Row[]).map((x) => ({ month: x.month, revenue: Number(x.revenue), grossMargin: Number(x.gross_margin),
+        operatingExpenses: Number(x.operating_expenses) })),
+    }
+  }
+
+  async listExpenseCategories(): Promise<ExpenseCategory[]> {
+    const rows = unwrap(await this.sb.from('expense_categories').select('id, name, is_cogs').eq('is_active', true).order('name')) as Row[]
+    return rows.map((r) => ({ id: r.id, name: r.name, isCogs: r.is_cogs }))
+  }
+
+  async listExpenses(from: string, to: string): Promise<Expense[]> {
+    const rows = unwrap(await this.sb.from('expenses').select(`id, reference, expense_date, category_id, description, amount, method, receipt_url,
+      status, cancellation_reason, category:expense_categories(name, is_cogs), account:financial_accounts(name)`)
+      .gte('expense_date', from).lte('expense_date', to).order('expense_date', { ascending: false }).order('created_at', { ascending: false })) as Row[]
+    return rows.map((r) => ({ id: r.id, reference: r.reference, date: r.expense_date, categoryId: r.category_id,
+      categoryName: r.category?.name ?? '', isCogs: !!r.category?.is_cogs, description: r.description, amount: Number(r.amount),
+      method: r.method, accountName: r.account?.name ?? '', receiptPath: r.receipt_url, status: r.status, cancellationReason: r.cancellation_reason }))
+  }
+
+  async recordExpense(i: NewExpenseInput) {
+    let path: string | null = null
+    if (i.receipt) {
+      // Justificatif privé, rangé dans le dossier de l'organisation (politique de stockage)
+      const ext = (i.receipt.name.split('.').pop() ?? 'bin').toLowerCase().replace(/[^a-z0-9]/g, '')
+      path = `${await this.orgId()}/${crypto.randomUUID()}.${ext}`
+      unwrap(await this.sb.storage.from('justificatifs').upload(path, i.receipt, { contentType: i.receipt.type, upsert: false }))
+    }
+    const r = unwrap(await this.sb.rpc('record_expense', { p_category_id: i.categoryId, p_description: i.description, p_amount: i.amount,
+      p_method: i.method, p_account_id: i.accountId, p_expense_date: i.date, p_receipt_url: path })) as Row
+    return r.reference as string
+  }
+
+  async cancelExpense(id: string, reason: string) {
+    unwrap(await this.sb.rpc('cancel_expense', { p_expense_id: id, p_reason: reason }))
+  }
+
+  async receiptUrl(path: string) {
+    const r = unwrap(await this.sb.storage.from('justificatifs').createSignedUrl(path, 300)) as { signedUrl: string }
+    return r.signedUrl
+  }
+
+  async listAccountsAll(): Promise<FinancialAccount[]> {
+    const rows = unwrap(await this.sb.from('v_account_balances').select('account_id, name, account_type, is_active, balance').order('name')) as Row[]
+    return rows.map((r) => ({ id: r.account_id, name: r.name, accountType: r.account_type, isActive: r.is_active, balance: Number(r.balance) }))
+  }
+
+  async listAccountTransactions(accountId?: string): Promise<AccountTransaction[]> {
+    let q = this.sb.from('account_transactions').select('id, account_id, kind, amount, occurred_at, description, reference, account:financial_accounts(name)')
+    if (accountId) q = q.eq('account_id', accountId)
+    const rows = unwrap(await q.order('occurred_at', { ascending: false }).order('id', { ascending: false }).limit(300)) as Row[]
+    return rows.map((r) => ({ id: String(r.id), accountId: r.account_id, accountName: r.account?.name ?? '', kind: r.kind, amount: Number(r.amount),
+      occurredAt: r.occurred_at, description: r.description, reference: r.reference }))
+  }
+
+  async transferFunds(fromId: string, toId: string, amount: number, note: string) {
+    const r = unwrap(await this.sb.rpc('transfer_funds', { p_from: fromId, p_to: toId, p_amount: amount, p_note: note || null })) as Row
+    return r.reference as string
+  }
+
+  async recordOtherIncome(label: string, amount: number, accountId: string, receivedAt: string) {
+    const r = unwrap(await this.sb.rpc('record_other_income', { p_label: label, p_amount: amount, p_account_id: accountId,
+      p_received_at: new Date(receivedAt).toISOString() })) as Row
+    return r.reference as string
+  }
+
+  async adjustAccountBalance(accountId: string, counted: number, reason: string) {
+    const r = unwrap(await this.sb.rpc('adjust_account_balance', { p_account_id: accountId, p_counted: counted, p_reason: reason })) as Row
+    return Number(r.difference)
+  }
+
+  async createAccount(name: string, type: AccountType, openingBalance: number) {
+    const a = unwrap(await this.sb.from('financial_accounts').insert({ org_id: await this.orgId(), name, account_type: type })
+      .select('id').single()) as Row
+    if (openingBalance > 0) unwrap(await this.sb.rpc('set_opening_balance', { p_account_id: a.id, p_amount: openingBalance }))
+  }
+
+  async setAccountActive(id: string, active: boolean) {
+    unwrap(await this.sb.from('financial_accounts').update({ is_active: active }).eq('id', id))
+  }
+
+  async listReceivables(): Promise<Receivable[]> {
+    const rows = unwrap(await this.sb.rpc('list_receivables')) as Row[]
+    return rows.map((r) => ({ saleId: r.sale_id, reference: r.reference, soldAt: r.sold_at, dueDate: r.due_date, dueDateSet: r.due_date_set,
+      total: Number(r.total), amountPaid: Number(r.amount_paid), balanceDue: Number(r.balance_due), daysOld: r.days_old, overdue: r.overdue,
+      customerId: r.customer_id, customerName: r.customer_name || null, customerPhone: r.customer_phone, lastReminderAt: r.last_reminder_at }))
+  }
+
+  // -- Phase 3 : CRM ---------------------------------------------------------
+  async upcomingBirthdays(days: number): Promise<BirthdayCandidate[]> {
+    const rows = unwrap(await this.sb.rpc('upcoming_birthdays', { p_days: days })) as Row[]
+    return rows.map((r) => ({ customerId: r.customer_id, firstName: r.first_name, lastName: r.last_name, phone: r.phone, commune: r.commune,
+      birthDate: r.birth_date, marketingOptIn: r.marketing_opt_in, notes: r.notes, nextBirthday: r.next_birthday, daysUntil: r.days_until,
+      turning: r.turning, purchases: Number(r.purchases), totalSpent: Number(r.total_spent), balanceDue: Number(r.balance_due),
+      lastPurchaseAt: r.last_purchase_at,
+      devices: (r.devices as Row[]).map((d) => ({ label: d.label, soldAt: d.sold_at, brand: d.brand, category: d.category })),
+      nextWarrantyExpiry: r.next_warranty_expiry, lastBirthdayFollowup: r.last_birthday_followup }))
+  }
+
+  async listFollowups(customerId?: string, from?: Date): Promise<Followup[]> {
+    const rows = unwrap(await this.sb.rpc('list_followups', { p_customer_id: customerId ?? null, p_from: from?.toISOString() ?? null })) as Row[]
+    return rows.map((r) => ({ id: r.id, customerId: r.customer_id, customerName: r.customer_name, kind: r.kind, channel: r.channel, offer: r.offer,
+      message: r.message, createdAt: r.created_at, createdByName: r.created_by_name, converted: r.converted, convertedAmount: Number(r.converted_amount) }))
+  }
+
+  async logFollowup(customerId: string, kind: FollowupKind, channel: FollowupChannel, offer: string | null, message: string | null) {
+    unwrap(await this.sb.rpc('log_customer_followup', { p_customer_id: customerId, p_kind: kind, p_channel: channel, p_offer: offer, p_message: message }))
+  }
+
+  async setMarketingConsent(customerId: string, optIn: boolean) {
+    unwrap(await this.sb.from('customers').update({ marketing_opt_in: optIn }).eq('id', customerId))
+  }
+
+  async getCrmSettings(): Promise<CrmSettings> {
+    const rows = unwrap(await this.sb.from('settings').select('key, value').in('key', ['crm.birthday_offer', 'crm.birthday_message'])) as Row[]
+    const get = (k: string) => rows.find((r) => r.key === k)?.value as string | undefined
+    return { birthdayOffer: get('crm.birthday_offer') ?? DEFAULT_CRM.birthdayOffer, birthdayMessage: get('crm.birthday_message') ?? DEFAULT_CRM.birthdayMessage }
+  }
+
+  async saveCrmSettings(c: CrmSettings) {
+    const org = await this.orgId()
+    unwrap(await this.sb.from('settings').upsert([
+      { org_id: org, key: 'crm.birthday_offer', value: c.birthdayOffer, updated_by: this.session?.userId },
+      { org_id: org, key: 'crm.birthday_message', value: c.birthdayMessage, updated_by: this.session?.userId }]))
   }
 
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {

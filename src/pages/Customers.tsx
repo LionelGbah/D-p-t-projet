@@ -1,16 +1,35 @@
 import { Cake, MessageCircle, Plus, Search } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { useMemo, useState } from 'react'
-import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
+import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { channelLabel, date, money } from '../lib/format'
 import type { Customer } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 import { downloadCsv } from './Products'
 import { ReceiptModal } from './Sales'
+import Birthdays, { channelFLabel, followupKindLabel } from './Birthdays'
+import { waLink } from '../lib/offers'
 
 const COMMUNES = ['Abobo', 'Adjamé', 'Attécoubé', 'Bingerville', 'Cocody', 'Koumassi', 'Marcory', 'Plateau', 'Port-Bouët', 'Treichville', 'Yopougon', 'Songon', 'Anyama', 'Autre']
 
 export default function Customers() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('onglet') === 'anniversaires' ? 'birthdays' : 'list'
+  return (
+    <>
+      <div className="no-print mb-5 inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        {([['list', 'Fichier clients'], ['birthdays', 'Anniversaires & relances']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setParams(k === 'list' ? {} : { onglet: 'anniversaires' })}
+            className={cx('whitespace-nowrap rounded-lg px-4 py-1.5 text-sm', tab === k ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100')}>{l}</button>
+        ))}
+      </div>
+      {tab === 'list' ? <CustomerList onBirthdays={() => setParams({ onglet: 'anniversaires' })} /> : <><PageHeader title="Anniversaires & relances" subtitle="Souhaiter, proposer une offre adaptée, mesurer le retour en boutique." /><Birthdays /></>}
+    </>
+  )
+}
+
+function CustomerList({ onBirthdays }: { onBirthdays: () => void }) {
   const api = useApi()
   const { can } = useAuth()
   const { data, error, loading, reload } = useAsync(() => api.listCustomers(), [api])
@@ -19,9 +38,10 @@ export default function Customers() {
   const [creating, setCreating] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
 
-  const thisMonth = new Date().getMonth()
-  const todayMD = new Date().toISOString().slice(5, 10)
-  const birthdays = (data ?? []).filter((c) => c.birthDate && new Date(c.birthDate).getMonth() === thisMonth)
+  const [now] = useState(() => new Date())
+  const thisMonth = now.getMonth()
+  const todayMD = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const birthdays = (data ?? []).filter((c) => c.birthDate && Number(c.birthDate.slice(5, 7)) - 1 === thisMonth)
     .sort((a, b) => a.birthDate!.slice(8).localeCompare(b.birthDate!.slice(8)))
 
   const rows = useMemo(() => (data ?? []).filter((c) =>
@@ -40,18 +60,12 @@ export default function Customers() {
         </>} />
 
       {birthdays.length > 0 && (
-        <Card className="mb-4 p-4">
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><Cake size={16} className="text-brand-600" />Anniversaires ce mois-ci — à relancer avec une offre personnalisée</div>
-          <div className="flex flex-wrap gap-2">
-            {birthdays.map((c) => (
-              <a key={c.id} href={`https://wa.me/225${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Joyeux anniversaire ${c.firstName ?? ''} ! Toute l'équipe IDEBA TECH vous offre une attention spéciale en boutique ce mois-ci.`)}`}
-                target="_blank" rel="noreferrer"
-                className={`rounded-full border px-3 py-1 text-xs hover:bg-brand-50 ${c.birthDate!.slice(5) === todayMD ? 'border-brand-400 bg-brand-50 font-semibold text-brand-700' : 'border-slate-200'}`}>
-                {c.firstName} {c.lastName} · {new Date(c.birthDate!).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}{c.birthDate!.slice(5) === todayMD ? " — aujourd'hui" : ''}
-              </a>
-            ))}
-          </div>
-        </Card>
+        <button onClick={onBirthdays} className="mb-4 flex w-full items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-left text-sm text-brand-800 hover:bg-brand-100">
+          <Cake size={16} />
+          {birthdays.filter((c) => c.birthDate!.slice(5) === todayMD).length > 0
+            ? `${birthdays.filter((c) => c.birthDate!.slice(5) === todayMD).map((c) => c.firstName ?? c.lastName).join(', ')} fête son anniversaire aujourd'hui · `
+            : ''}{birthdays.length} anniversaire{birthdays.length > 1 ? 's' : ''} ce mois-ci — préparer les offres
+        </button>
       )}
 
       <Card>
@@ -90,13 +104,14 @@ export default function Customers() {
 export function NewCustomerForm({ onCreated }: { onCreated: (c: Customer) => void }) {
   const api = useApi()
   const [f, setF] = useState({ firstName: '', lastName: '', phone: '', email: '', commune: '', birthDate: '', notes: '' })
+  const [optIn, setOptIn] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }))
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setError(null)
     try {
       onCreated(await api.createCustomer({ firstName: f.firstName || null, lastName: f.lastName, phone: f.phone.replace(/\s/g, ''),
-        email: f.email || null, commune: f.commune || null, birthDate: f.birthDate || null, notes: f.notes || null }))
+        email: f.email || null, commune: f.commune || null, birthDate: f.birthDate || null, notes: f.notes || null, marketingOptIn: optIn }))
     } catch (err) { setError((err as Error).message) }
   }
   return (
@@ -108,6 +123,10 @@ export function NewCustomerForm({ onCreated }: { onCreated: (c: Customer) => voi
       <Field label="E-mail"><Input type="email" value={f.email} onChange={set('email')} /></Field>
       <Field label="Date d'anniversaire" hint="Pour les offres personnalisées"><Input type="date" value={f.birthDate} onChange={set('birthDate')} /></Field>
       <div className="sm:col-span-2"><Field label="Notes internes"><Input value={f.notes} onChange={set('notes')} placeholder="Préférences, budget, usages…" /></Field></div>
+      <label className="flex items-start gap-2 text-sm text-slate-600 sm:col-span-2">
+        <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
+        Le client accepte de recevoir nos offres et vœux (WhatsApp, SMS). Révocable à tout moment.
+      </label>
       <div className="sm:col-span-2"><ErrorBox message={error} /></div>
       <div className="flex justify-end sm:col-span-2"><Button>Enregistrer</Button></div>
     </form>
@@ -120,10 +139,16 @@ const wLabel: Record<string, string> = { active: 'Active', expired: 'Expirée', 
 /** Fiche client : historique commercial, garanties, solde, relance. */
 function CustomerModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const api = useApi()
+  const { can } = useAuth()
+  const [err, setErr] = useState<string | null>(null)
+  const toggleConsent = async (v: boolean) => {
+    setErr(null)
+    try { await api.setMarketingConsent(id, v); c.reload(); onChanged() } catch (e) { setErr((e as Error).message) }
+  }
   const c = useAsync(() => api.getCustomer(id), [api, id])
   const [sale, setSale] = useState<string | null>(null)
   const d = c.data
-  const wa = d ? `https://wa.me/225${d.phone.replace(/\D/g, '').slice(-10)}` : '#'
+  const wa = d ? waLink(d.phone) : '#'
   return (
     <Modal open onClose={onClose} title={d ? [d.firstName, d.lastName].filter(Boolean).join(' ') : 'Client'} wide>
       {!d ? <Spinner /> : (
@@ -143,6 +168,11 @@ function CustomerModal({ id, onClose, onChanged }: { id: string; onClose: () => 
             <Card className="p-3"><div className="text-xs text-slate-500">Dernier achat</div><div className="text-lg font-semibold">{d.lastPurchaseAt ? date(d.lastPurchaseAt) : '—'}</div></Card>
           </div>
           {d.notes && <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600"><strong>Notes internes :</strong> {d.notes}</p>}
+          <label className={cx('flex items-center gap-2 text-sm', d.marketingOptIn ? 'text-slate-600' : 'text-amber-800')}>
+            <input type="checkbox" checked={d.marketingOptIn} disabled={!can('customers.manage')} onChange={(e) => toggleConsent(e.target.checked)} className="h-4 w-4 accent-brand-600" />
+            {d.marketingOptIn ? 'Accepte de recevoir nos offres et vœux' : "N'a pas encore accepté de recevoir nos offres"}
+          </label>
+          <ErrorBox message={err} />
 
           <section>
             <h3 className="mb-2 text-sm font-semibold">Historique des achats</h3>
@@ -161,6 +191,23 @@ function CustomerModal({ id, onClose, onChanged }: { id: string; onClose: () => 
               </Table>)}
             </Card>
           </section>
+
+          {d.followups.length > 0 && (
+            <section>
+              <h3 className="mb-2 text-sm font-semibold">Relances</h3>
+              <Card className="max-h-48 overflow-y-auto">
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {d.followups.map((f) => (
+                    <li key={f.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                      <span><span className="font-medium">{followupKindLabel[f.kind]}</span> <span className="text-slate-500">· {channelFLabel[f.channel]} · {date(f.createdAt)}{f.createdByName ? ` · ${f.createdByName}` : ''}</span>
+                        {f.offer && <span className="block text-xs text-slate-500">{f.offer}</span>}</span>
+                      {f.converted && <Badge tone="green">Achat · {money(f.convertedAmount)}</Badge>}
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            </section>
+          )}
 
           <section>
             <h3 className="mb-2 text-sm font-semibold">Garanties</h3>

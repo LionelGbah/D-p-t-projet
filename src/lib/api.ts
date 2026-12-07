@@ -2,7 +2,8 @@ import type {
   Category, CreateSaleInput, CreateSaleResult, Customer, CustomerStats, DashboardSummary, DeviceSearchResult,
   CustomerDetail, Employee, FinancialAccount, InviteEmployeeInput, Role, NewProductInput, NewPurchaseInput, PaymentMethod, PurchaseDetail, PurchaseSummary,
   ReceptionLine, RoleCode, SaleDetail, SaleSummary, Serial, SerialInput, Session, StockMovement, Supplier, SupplierWithStats,
-  VariantStock,
+  VariantStock, AccountTransaction, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable, AccountType,
 } from './types'
 
 /**
@@ -54,6 +55,31 @@ export interface Api {
   listRoles(): Promise<Role[]>
   inviteEmployee(input: InviteEmployeeInput): Promise<void>
   setEmployeeActive(employeeId: string, active: boolean): Promise<void>
+
+  // Phase 3 — finances
+  financeReport(from: Date, to: Date): Promise<FinanceReport>
+  listExpenseCategories(): Promise<ExpenseCategory[]>
+  listExpenses(from: string, to: string): Promise<Expense[]>
+  recordExpense(input: NewExpenseInput): Promise<string>
+  cancelExpense(id: string, reason: string): Promise<void>
+  /** Lien temporaire vers le justificatif d'une dépense */
+  receiptUrl(path: string): Promise<string>
+  listAccountsAll(): Promise<FinancialAccount[]>
+  listAccountTransactions(accountId?: string): Promise<AccountTransaction[]>
+  transferFunds(fromId: string, toId: string, amount: number, note: string): Promise<string>
+  recordOtherIncome(label: string, amount: number, accountId: string, receivedAt: string): Promise<string>
+  adjustAccountBalance(accountId: string, counted: number, reason: string): Promise<number>
+  createAccount(name: string, type: AccountType, openingBalance: number): Promise<void>
+  setAccountActive(id: string, active: boolean): Promise<void>
+  listReceivables(): Promise<Receivable[]>
+
+  // Phase 3 — CRM
+  upcomingBirthdays(days: number): Promise<BirthdayCandidate[]>
+  listFollowups(customerId?: string, from?: Date): Promise<Followup[]>
+  logFollowup(customerId: string, kind: FollowupKind, channel: FollowupChannel, offer: string | null, message: string | null): Promise<void>
+  setMarketingConsent(customerId: string, optIn: boolean): Promise<void>
+  getCrmSettings(): Promise<CrmSettings>
+  saveCrmSettings(s: CrmSettings): Promise<void>
 
   dashboard(from: Date, to: Date): Promise<DashboardSummary>
   searchDevice(q: string): Promise<DeviceSearchResult[]>

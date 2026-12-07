@@ -170,7 +170,7 @@ function NewPurchaseModal({ onClose, onCreated }: { onClose: () => void; onCreat
   )
 }
 
-function PurchaseModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+export function PurchaseModal({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const api = useApi()
   const { can } = useAuth()
   const p = useAsync(() => api.getPurchase(id), [api, id])

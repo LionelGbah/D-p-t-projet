@@ -109,9 +109,18 @@ Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans l
 - Annulation (`cancel_purchase`) possible seulement si rien n'a été reçu ni payé.
 - Les comptes des employés sont créés par l'Edge Function `invite-employee`, qui vérifie `employees.manage` avec le jeton de l'appelant ; attribuer le rôle Administrateur exige en plus `settings.roles`.
 
-## 7. Prochaines étapes techniques
+## 7. Finances et CRM (Phase 3)
 
-1. Écrans Finances (Phase 3) : `record_expense`, `transfer_funds` et `cancel_expense` existent déjà.
+- `finance_report(from, to)` : compte de résultat simplifié. Marge brute = CA − livraisons refacturées − coût réel ; résultat opérationnel = marge − charges d'exploitation ; résultat net estimé = + autres revenus. Les dépenses de catégorie « Approvisionnement » (`is_cogs`) sont du stock : affichées à part, hors résultat.
+- Caisse et mobile money ne peuvent jamais devenir négatifs (`assert_account_funds`, appelé par dépenses et paiements fournisseurs) ; la banque peut être à découvert. Un compte désactivé (seulement s'il est vide) refuse toute opération (déclencheur sur `account_transactions`).
+- Comptage de caisse : `adjust_account_balance` enregistre l'écart constaté (motif obligatoire, journal d'audit).
+- Créances : échéance par défaut à 30 jours si aucune n'est fixée à la vente ; tranches 0-30 / 31-60 / 61-90 / 90+ jours.
+- Justificatifs : stockage privé `justificatifs/<org_id>/…`, lien signé de 5 minutes.
+- Anniversaires (`upcoming_birthdays`) et relances (`customer_followups`, ajout seul) : une offre commerciale exige l'accord du client (`marketing_opt_in`) ; une relance est « convertie » si le client achète dans les 30 jours. L'offre d'anniversaire est un cadeau paramétrable par la direction, jamais une remise.
+
+## 8. Prochaines étapes techniques
+
+1. Phase 4 : dossiers SAV, réclamations, historique des appareils.
 2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
 3. Import Excel/CSV du catalogue.
 4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).

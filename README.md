@@ -16,7 +16,7 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | **0 — Préparation** | Règles de gestion, architecture BDD, rôles, maquettes, dépôt | ✅ Livré |
 | **1 — IDEBA CORE** | Authentification, tableau de bord, produits, catégories, IMEI, stocks, mouvements | ✅ Base de données complète · ✅ Interface |
 | **2 — IDEBA SALES** | Caisse, ventes, reçus, clients, paiements · achats, fournisseurs | ✅ Livré : caisse, ventes, reçus, fiche client, commandes fournisseurs, réception avec IMEI, coût de revient, paiements et dettes fournisseurs |
-| **3 — IDEBA FINANCE** | Dépenses, trésorerie, comptes, marges, créances, dettes | 🟡 Base prête et testée, interface à faire |
+| **3 — IDEBA FINANCE** | Dépenses, trésorerie, comptes, marges, créances, dettes | ✅ Livré : compte de résultat, dépenses avec justificatif, trésorerie (virements, comptage de caisse, comptes configurables), créances par ancienneté avec rappel WhatsApp, dettes fournisseurs · ✅ Anniversaires clients et offres sur mesure |
 | **4 — IDEBA CARE** | Garanties, SAV, historique appareils | ✅ Garanties auto + recherche IMEI · 🟡 Dossiers SAV : base prête |
 | **5 — IDEBA CONNECT** | Commandes multicanales, Shopify, livraisons | 🟡 Tables prêtes (anti-doublons de synchro) |
 | **6 — TEAM & ANALYTICS** | Employés, objectifs, commissions, rapports, exports | ✅ Création des comptes employés et rôles · 🟡 Objectifs, rapports : tables prêtes · exports CSV présents |
@@ -26,6 +26,12 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 | Commande fournisseur | Réception avec IMEI | Fiche client |
 |---|---|---|
 | ![Commande](docs/captures/p2-4-commande-payee.png) | ![Réception](docs/captures/p2-3-reception.png) | ![Fiche client](docs/captures/p2-5-fiche-client.png) |
+
+### Phase 3 — finances et anniversaires
+
+| Synthèse financière | Créances clients | Anniversaires & offres |
+|---|---|---|
+| ![Synthèse](docs/captures/p3-1-synthese.png) | ![Créances](docs/captures/p3-5-creances.png) | ![Anniversaires](docs/captures/p3-7-anniversaires.png) |
 
 ## Démarrage rapide (mode démonstration)
 
@@ -67,24 +73,27 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **60 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **97 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
 Côté achats : commande, réception partielle avec IMEI, frais répartis dans le coût de revient, frais verrouillés après réception,
 paiement fournisseur par le comptable uniquement, trop-perçu refusé, dettes reprises au tableau de bord, achats invisibles pour le caissier.
+Côté finances : caisse et mobile money jamais négatifs, dépense future ou sans libellé refusée, résultat = marge − charges, approvisionnement hors charges,
+virement neutre, comptage de caisse tracé, compte désactivé inutilisable, créances = détail = tranches d'ancienneté ;
+CRM : anniversaires du jour et à venir, offre refusée sans accord du client, relance non modifiable, conversion mesurée sur 30 jours.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure
 
 ```
-supabase/migrations/   Schéma, fonctions métier, RLS, données de référence (8 migrations)
+supabase/migrations/   Schéma, fonctions métier, RLS, données de référence (9 migrations)
 supabase/functions/    Edge Function invite-employee (création des comptes)
 supabase/tests/        Simulation locale de Supabase + scénarios de validation
 src/lib/api.ts         Contrat d'accès aux données (Supabase ou démo)
 src/lib/supabase-api.ts  Implémentation production (RPC + RLS)
 src/lib/demo-api.ts    Implémentation démonstration (mêmes règles, données locales)
-src/pages/             Tableau de bord, Caisse, Ventes, Produits, Stocks, Clients, Garanties, Achats, Employés
+src/pages/             Tableau de bord, Caisse, Ventes, Produits, Stocks, Clients (anniversaires), Garanties, Achats, Finances, Employés
 docs/ARCHITECTURE.md   Décisions d'architecture et règles de gestion
 ```
 

@@ -2,7 +2,8 @@ import { AlertTriangle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Card, cx, ErrorBox, Input, PageHeader, Spinner, StatTile } from '../components/ui'
+import { axis, ChartCard, ChartTooltip, HBars } from '../components/charts'
+import { cx, ErrorBox, Input, PageHeader, Spinner, StatTile } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { money, moneyShort, num, paymentLabel } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
@@ -18,45 +19,6 @@ function range(p: Period, from: string, to: string): [Date, Date] {
   if (p === 'year') start.setMonth(0, 1)
   if (p === 'custom') { const e = new Date(to); e.setDate(e.getDate() + 1); return [new Date(from), e] }
   return [start, end]
-}
-
-const axis = { fontSize: 11, fill: 'var(--text-secondary)' }
-
-function ChartTooltip({ active, payload, label, fmt }: { active?: boolean; payload?: { value: number; name: string }[]; label?: string; fmt: (l: string) => string }) {
-  if (!active || !payload?.length) return null
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
-      <div className="mb-1 text-slate-500">{fmt(String(label))}</div>
-      {payload.map((p) => <div key={p.name} className="tabular font-semibold text-ink">{money(p.value)}</div>)}
-    </div>
-  )
-}
-
-function ChartCard({ title, subtitle, children, className }: { title: string; subtitle?: string; children: React.ReactNode; className?: string }) {
-  return (
-    <Card className={cx('viz-root p-5', className)}>
-      <div className="mb-4"><h2 className="text-sm font-semibold">{title}</h2>{subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}</div>
-      {children}
-    </Card>
-  )
-}
-
-/** Barres horizontales simples (catégories, moyens de paiement) : un seul ton, libellés directs. */
-function HBars({ rows }: { rows: { label: string; value: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.value))
-  if (!rows.length) return <p className="py-8 text-center text-sm text-slate-400">Aucune donnée sur la période</p>
-  return (
-    <ul className="space-y-3">
-      {rows.map((r) => (
-        <li key={r.label} className="group" title={`${r.label} : ${money(r.value)}`}>
-          <div className="mb-1 flex justify-between text-xs"><span className="text-slate-700">{r.label}</span><span className="tabular font-medium text-ink">{money(r.value)}</span></div>
-          <div className="h-2 rounded-full bg-slate-100">
-            <div className="h-2 rounded-r-[4px] rounded-l-full transition-[filter] group-hover:brightness-90" style={{ width: `${(r.value / max) * 100}%`, background: 'var(--series-1)' }} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
 }
 
 export default function Dashboard() {

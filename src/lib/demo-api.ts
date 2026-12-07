@@ -10,7 +10,10 @@ import type {
   FinancialAccount, MovementType, NewProductInput, PaymentMethod, RoleCode, SaleDetail, SaleSummary, SalesChannel, Serial,
   SerialInput, SerialStatus, Session, StockMovement, VariantStock, CustomerDetail, NewPurchaseInput, PurchaseDetail, PurchaseStatus,
   PurchaseSummary, ReceptionLine, Supplier, SupplierWithStats, Employee, InviteEmployeeInput, Role,
+  AccountTransaction, AccountTxKind, AccountType, BirthdayCandidate, CrmSettings, Expense, ExpenseCategory, FinanceReport, Followup,
+  FollowupChannel, FollowupKind, NewExpenseInput, Receivable,
 } from './types'
+import { DEFAULT_CRM } from './offers'
 
 // ---------------------------------------------------------------------------
 // Modèle stocké
@@ -21,10 +24,13 @@ interface DSerial { id: string; variantId: string; imei1: string | null; imei2: 
 interface DMovement { id: string; occurredAt: string; variantId: string; serialId: string | null; type: MovementType; quantity: number; unitCost: number | null; reason: string | null; reference: string | null; userId: string }
 interface DSaleItem { id: string; variantId: string; serialId: string | null; description: string; quantity: number; unitPrice: number; discount: number; unitCost: number }
 interface DPayment { id: string; saleId: string | null; purchaseId?: string | null; method: PaymentMethod; accountId: string; amount: number; paidAt: string }
-interface DSale { id: string; reference: string; soldAt: string; customerId: string | null; channel: SalesChannel; status: 'confirmed' | 'cancelled'; sellerId: string; subtotal: number; discountTotal: number; deliveryFee: number; total: number; cogs: number; amountPaid: number; items: DSaleItem[]; cancellationReason: string | null }
+interface DSale { id: string; reference: string; soldAt: string; dueDate?: string | null; customerId: string | null; channel: SalesChannel; status: 'confirmed' | 'cancelled'; sellerId: string; subtotal: number; discountTotal: number; deliveryFee: number; total: number; cogs: number; amountPaid: number; items: DSaleItem[]; cancellationReason: string | null }
 interface DWarranty { id: string; number: string; saleId: string; saleItemId: string; serialId: string | null; customerId: string | null; type: string; startsAt: string; expiresAt: string; conditions: string | null; status: string }
-interface DAccountTx { id: string; accountId: string; amount: number; occurredAt: string; kind: string }
-interface DExpense { id: string; amount: number; date: string; categoryIsCogs: boolean }
+interface DAccountTx { id: string; accountId: string; amount: number; occurredAt: string; kind: AccountTxKind | string; description?: string | null; reference?: string | null }
+interface DExpense { id: string; reference: string; amount: number; date: string; categoryId: string; categoryIsCogs: boolean; description: string;
+  method: PaymentMethod; accountId: string; receipt: string | null; status: 'recorded' | 'cancelled'; cancellationReason: string | null; createdAt: string }
+interface DOtherIncome { id: string; reference: string; label: string; amount: number; receivedAt: string; accountId: string }
+interface DFollowup { id: string; customerId: string; kind: FollowupKind; channel: FollowupChannel; offer: string | null; message: string | null; createdAt: string; createdBy: string }
 interface DWarrantyRule { categorySlug: string | null; condition: Condition | null; months: number; type: string; conditions: string }
 
 interface DPurchaseItem { id: string; variantId: string; qtyOrdered: number; qtyReceived: number; unitCost: number; landedUnitCost: number | null }
@@ -38,7 +44,11 @@ interface DemoDb {
   serials: DSerial[]
   movements: DMovement[]
   customers: Customer[]
-  accounts: { id: string; name: string; accountType: string }[]
+  accounts: { id: string; name: string; accountType: string; isActive: boolean }[]
+  expenseCategories: ExpenseCategory[]
+  otherIncomes: DOtherIncome[]
+  followups: DFollowup[]
+  crm: CrmSettings
   accountTx: DAccountTx[]
   sales: DSale[]
   payments: DPayment[]
@@ -52,12 +62,14 @@ interface DemoDb {
   settings: { maxDiscountPercent: number }
 }
 
-const STORAGE_KEY = 'ideba-os-demo-v2' // v2 : achats & fournisseurs (Phase 2)
+const STORAGE_KEY = 'ideba-os-demo-v3' // v3 : finances et relances clients (Phase 3)
 const SESSION_KEY = 'ideba-os-demo-session'
 const uid = () => crypto.randomUUID()
 const delay = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 60))
 
 class BusinessError extends Error {}
+/** Date locale AAAA-MM-JJ */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 export class DemoApi implements Api {
   readonly mode = 'demo' as const
@@ -253,8 +265,7 @@ export class DemoApi implements Api {
   async listAccounts(): Promise<FinancialAccount[]> {
     if (!this.can('finance.view') && !this.can('payments.collect')) throw new BusinessError('Permission refusée')
     const fin = this.can('finance.view')
-    return delay(this.db.accounts.map((a) => ({ ...a,
-      balance: fin ? this.db.accountTx.filter((t) => t.accountId === a.id).reduce((s, t) => s + t.amount, 0) : null })))
+    return delay(this.db.accounts.filter((a) => a.isActive).map((a) => ({ ...a, balance: fin ? this.balance(a.id) : null })))
   }
 
   // -- Ventes ----------------------------------------------------------------
@@ -326,7 +337,7 @@ export class DemoApi implements Api {
           customerId: input.customerId ?? null, type: w.type, startsAt: at, expiresAt: exp.toISOString(), conditions: w.conditions, status: 'active' })
       }
     }
-    this.db.sales.push({ id: saleId, reference, soldAt: at, customerId: input.customerId ?? null, channel: input.channel, status: 'confirmed',
+    this.db.sales.push({ id: saleId, reference, soldAt: at, dueDate: input.dueDate ?? null, customerId: input.customerId ?? null, channel: input.channel, status: 'confirmed',
       sellerId: asUser ?? this.session!.userId, subtotal, discountTotal: subtotal - net, deliveryFee, total, cogs, amountPaid: paid, items, cancellationReason: null })
     for (const p of input.payments) this.recordPayment(saleId, p.method, p.accountId, p.amount, at)
     this.save()
@@ -335,7 +346,7 @@ export class DemoApi implements Api {
 
   private recordPayment(saleId: string, method: PaymentMethod, accountId: string, amount: number, at = new Date().toISOString()) {
     this.db.payments.push({ id: uid(), saleId, method, accountId, amount, paidAt: at })
-    this.db.accountTx.push({ id: uid(), accountId, amount, occurredAt: at, kind: amount > 0 ? 'sale_receipt' : 'sale_refund' })
+    this.addTx(accountId, amount > 0 ? 'sale_receipt' : 'sale_refund', amount, at, null, this.db.sales.find((s) => s.id === saleId)?.reference ?? null)
   }
 
   async addSalePayment(saleId: string, method: PaymentMethod, accountId: string, amount: number) {
@@ -403,6 +414,276 @@ export class DemoApi implements Api {
     })
   }
 
+  // -- Phase 3 : trésorerie -------------------------------------------------
+  private balance(accountId: string) {
+    return this.db.accountTx.filter((t) => t.accountId === accountId).reduce((a, t) => a + t.amount, 0)
+  }
+  private addTx(accountId: string, kind: AccountTxKind, amount: number, at: string, description: string | null, reference: string | null) {
+    const a = this.db.accounts.find((x) => x.id === accountId)
+    if (!a) throw new BusinessError('Compte introuvable')
+    if (!a.isActive) throw new BusinessError(`Le compte « ${a.name} » est désactivé`)
+    this.db.accountTx.push({ id: uid(), accountId, amount, occurredAt: at, kind, description, reference })
+  }
+  /** Caisse et mobile money ne peuvent pas devenir négatifs ; la banque peut être à découvert. */
+  private assertFunds(accountId: string, amount: number) {
+    const a = this.db.accounts.find((x) => x.id === accountId)!
+    if (!a.isActive) throw new BusinessError(`Le compte « ${a.name} » est désactivé`)
+    if (a.accountType === 'bank') return
+    const b = this.balance(accountId)
+    if (b < amount) throw new BusinessError(`Solde insuffisant sur « ${a.name} » : ${b.toLocaleString('fr-FR')} FCFA disponibles`)
+  }
+
+  async financeReport(from: Date, to: Date): Promise<FinanceReport> {
+    this.require('finance.view')
+    const f = from.toISOString(), t = to.toISOString()
+    const fd = localDay(from), td = localDay(to)
+    const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+    const sales = this.db.sales.filter((s) => s.status === 'confirmed' && s.soldAt >= f && s.soldAt < t)
+    const exp = this.db.expenses.filter((e) => e.status === 'recorded' && e.date >= fd && e.date < td)
+    const revenue = sum(sales.map((s) => s.total)), cogs = sum(sales.map((s) => s.cogs)), deliveryFees = sum(sales.map((s) => s.deliveryFee))
+    const grossMargin = revenue - deliveryFees - cogs
+    const operatingExpenses = sum(exp.filter((e) => !e.categoryIsCogs).map((e) => e.amount))
+    const supplyExpenses = sum(exp.filter((e) => e.categoryIsCogs).map((e) => e.amount))
+    const otherIncome = sum(this.db.otherIncomes.filter((o) => o.receivedAt >= f && o.receivedAt < t).map((o) => o.amount))
+    const today = localDay(new Date())
+    const open = this.db.sales.filter((s) => s.status === 'confirmed' && s.total > s.amountPaid)
+    const dueOf = (s: DSale) => s.dueDate ?? localDay(new Date(new Date(s.soldAt).getTime() + 30 * 86_400_000))
+    const ageOf = (s: DSale) => Math.round((new Date(today).getTime() - new Date(localDay(new Date(s.soldAt))).getTime()) / 86_400_000)
+    const byCat = new Map<string, { isCogs: boolean; amount: number }>()
+    for (const e of exp) {
+      const name = this.db.expenseCategories.find((c) => c.id === e.categoryId)?.name ?? 'Autres charges'
+      const x = byCat.get(name) ?? { isCogs: e.categoryIsCogs, amount: 0 }; x.amount += e.amount; byCat.set(name, x)
+    }
+    const buckets: [FinanceReport['receivablesAging'][number]['bucket'], number, number][] = [['0-30', 0, 30], ['31-60', 31, 60], ['61-90', 61, 90], ['90+', 91, 1e9]]
+    const end = new Date(to.getTime() - 1000)
+    const trend = Array.from({ length: 6 }, (_, i) => {
+      const m0 = new Date(end.getFullYear(), end.getMonth() - 5 + i, 1), m1 = new Date(m0.getFullYear(), m0.getMonth() + 1, 1)
+      const ss = this.db.sales.filter((s) => s.status === 'confirmed' && s.soldAt >= m0.toISOString() && s.soldAt < m1.toISOString())
+      return { month: `${m0.getFullYear()}-${String(m0.getMonth() + 1).padStart(2, '0')}`, revenue: sum(ss.map((s) => s.total)),
+        grossMargin: sum(ss.map((s) => s.total - s.deliveryFee - s.cogs)),
+        operatingExpenses: sum(this.db.expenses.filter((e) => e.status === 'recorded' && !e.categoryIsCogs && e.date >= localDay(m0) && e.date < localDay(m1)).map((e) => e.amount)) }
+    })
+    return delay({
+      revenue, salesCount: sales.length, deliveryFees, cogs, grossMargin, operatingExpenses, supplyExpenses, otherIncome,
+      operatingResult: grossMargin - operatingExpenses, netResult: grossMargin - operatingExpenses + otherIncome,
+      collected: sum(this.db.payments.filter((p) => p.saleId && p.paidAt >= f && p.paidAt < t).map((p) => p.amount)),
+      disbursed: -sum(this.db.accountTx.filter((x) => ['purchase_payment', 'supplier_refund', 'expense', 'expense_reversal'].includes(x.kind)
+        && x.occurredAt >= f && x.occurredAt < t).map((x) => x.amount)),
+      cashAvailable: sum(this.db.accountTx.map((x) => x.amount)),
+      stockValue: sum((await this.listVariants()).map((v) => v.stockValue ?? 0)),
+      receivables: sum(open.map((s) => s.total - s.amountPaid)),
+      receivablesOverdue: sum(open.filter((s) => dueOf(s) < today).map((s) => s.total - s.amountPaid)),
+      payables: sum(this.db.purchases.filter((p) => p.status !== 'cancelled').map((p) => this.purchaseTotal(p) - p.amountPaid)),
+      expensesByCategory: [...byCat].map(([category, v]) => ({ category, ...v })).sort((a, b) => b.amount - a.amount),
+      receivablesAging: buckets.map(([bucket, lo, hi]) => {
+        const xs = open.filter((s) => ageOf(s) >= lo && ageOf(s) <= hi)
+        return { bucket, amount: sum(xs.map((s) => s.total - s.amountPaid)), count: xs.length }
+      }),
+      trend,
+    })
+  }
+
+  async listExpenseCategories() { return delay(this.db.expenseCategories) }
+
+  async listExpenses(from: string, to: string): Promise<Expense[]> {
+    this.require('finance.view')
+    return delay(this.db.expenses.filter((e) => e.date >= from && e.date <= to)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
+      .map((e) => {
+        const c = this.db.expenseCategories.find((x) => x.id === e.categoryId)
+        return { id: e.id, reference: e.reference, date: e.date, categoryId: e.categoryId, categoryName: c?.name ?? '', isCogs: e.categoryIsCogs,
+          description: e.description, amount: e.amount, method: e.method, accountName: this.db.accounts.find((a) => a.id === e.accountId)?.name ?? '',
+          receiptPath: e.receipt ? e.id : null, status: e.status, cancellationReason: e.cancellationReason }
+      }))
+  }
+
+  async recordExpense(i: NewExpenseInput) {
+    this.require('finance.expenses.create')
+    const cat = this.db.expenseCategories.find((c) => c.id === i.categoryId)
+    if (!cat) throw new BusinessError('Catégorie obligatoire')
+    if (!i.description.trim()) throw new BusinessError('Libellé de la dépense obligatoire')
+    if (!(i.amount > 0)) throw new BusinessError('Montant invalide')
+    if (i.date > localDay(new Date())) throw new BusinessError('La date de dépense ne peut pas être dans le futur')
+    this.assertFunds(i.accountId, i.amount)
+    let receipt: string | null = null
+    if (i.receipt) {
+      if (i.receipt.size > 1_500_000) throw new BusinessError('Mode démo : justificatif limité à 1,5 Mo')
+      receipt = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsDataURL(i.receipt!) })
+    }
+    const reference = this.nextRef('DEP')
+    const e: DExpense = { id: uid(), reference, amount: i.amount, date: i.date, categoryId: cat.id, categoryIsCogs: cat.isCogs, description: i.description.trim(),
+      method: i.method, accountId: i.accountId, receipt, status: 'recorded', cancellationReason: null, createdAt: new Date().toISOString() }
+    this.db.expenses.push(e)
+    this.addTx(i.accountId, 'expense', -i.amount, new Date(i.date + 'T12:00:00').toISOString(), e.description, reference)
+    this.save()
+    return delay(reference)
+  }
+
+  async cancelExpense(id: string, reason: string) {
+    this.require('finance.expenses.cancel')
+    if (!reason.trim()) throw new BusinessError('Motif obligatoire')
+    const e = this.db.expenses.find((x) => x.id === id)
+    if (!e || e.status !== 'recorded') throw new BusinessError('Dépense introuvable ou déjà annulée')
+    this.addTx(e.accountId, 'expense_reversal', e.amount, new Date().toISOString(), `Annulation : ${reason}`, e.reference)
+    e.status = 'cancelled'; e.cancellationReason = reason; this.save()
+  }
+
+  async receiptUrl(path: string) {
+    const e = this.db.expenses.find((x) => x.id === path)
+    if (!e?.receipt) throw new BusinessError('Justificatif introuvable')
+    return e.receipt
+  }
+
+  async listAccountsAll(): Promise<FinancialAccount[]> {
+    this.require('finance.view')
+    return delay(this.db.accounts.map((a) => ({ id: a.id, name: a.name, accountType: a.accountType, isActive: a.isActive, balance: this.balance(a.id) })))
+  }
+
+  async listAccountTransactions(accountId?: string): Promise<AccountTransaction[]> {
+    this.require('finance.view')
+    return delay(this.db.accountTx.filter((t) => !accountId || t.accountId === accountId)
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 300)
+      .map((t) => ({ id: t.id, accountId: t.accountId, accountName: this.db.accounts.find((a) => a.id === t.accountId)?.name ?? '',
+        kind: t.kind as AccountTxKind, amount: t.amount, occurredAt: t.occurredAt, description: t.description ?? null, reference: t.reference ?? null })))
+  }
+
+  async transferFunds(fromId: string, toId: string, amount: number, note: string, at?: string) {
+    if (!at) this.require('finance.treasury.manage')
+    if (fromId === toId || !(amount > 0)) throw new BusinessError('Virement invalide')
+    const b = this.balance(fromId)
+    if (b < amount) throw new BusinessError(`Solde insuffisant (${b.toLocaleString('fr-FR')} FCFA)`)
+    const ref = this.nextRef('VIR'), when = at ?? new Date().toISOString()
+    this.addTx(fromId, 'transfer_out', -amount, when, note || null, ref)
+    this.addTx(toId, 'transfer_in', amount, when, note || null, ref)
+    if (!at) this.save()
+    return delay(ref)
+  }
+
+  async recordOtherIncome(label: string, amount: number, accountId: string, receivedAt: string, seeding = false) {
+    if (!seeding) this.require('finance.treasury.manage')
+    if (!label.trim()) throw new BusinessError('Libellé obligatoire')
+    if (!(amount > 0)) throw new BusinessError('Montant invalide')
+    const when = new Date(receivedAt).toISOString()
+    if (when > new Date(Date.now() + 3_600_000).toISOString()) throw new BusinessError('La date ne peut pas être dans le futur')
+    const reference = this.nextRef('REV')
+    this.addTx(accountId, 'other_income', amount, when, label.trim(), reference)
+    this.db.otherIncomes.push({ id: uid(), reference, label: label.trim(), amount, receivedAt: when, accountId })
+    if (!seeding) this.save()
+    return delay(reference)
+  }
+
+  async adjustAccountBalance(accountId: string, counted: number, reason: string) {
+    this.require('finance.treasury.manage')
+    if (!reason.trim()) throw new BusinessError('Motif obligatoire')
+    if (!(counted >= 0)) throw new BusinessError('Montant constaté invalide')
+    const diff = counted - this.balance(accountId)
+    if (diff === 0) throw new BusinessError('Aucun écart : le solde constaté correspond au solde théorique')
+    this.addTx(accountId, 'adjustment', diff, new Date().toISOString(), `Régularisation : ${reason.trim()}`, this.nextRef('AJT'))
+    this.save()
+    return delay(diff)
+  }
+
+  async createAccount(name: string, type: AccountType, openingBalance: number) {
+    this.require('finance.treasury.manage')
+    if (!name.trim()) throw new BusinessError('Nom du compte obligatoire')
+    if (this.db.accounts.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())) throw new BusinessError('Un compte porte déjà ce nom')
+    const id = uid()
+    this.db.accounts.push({ id, name: name.trim(), accountType: type, isActive: true })
+    if (openingBalance > 0) this.addTx(id, 'opening', openingBalance, new Date().toISOString(), "Solde d'ouverture", null)
+    this.save()
+  }
+
+  async setAccountActive(id: string, active: boolean) {
+    this.require('finance.treasury.manage')
+    const a = this.db.accounts.find((x) => x.id === id)!
+    if (!active && this.balance(id) !== 0) throw new BusinessError(`Videz le compte (virement) avant de le désactiver : solde ${this.balance(id).toLocaleString('fr-FR')} FCFA`)
+    a.isActive = active; this.save()
+  }
+
+  async listReceivables(): Promise<Receivable[]> {
+    this.require('finance.view')
+    const today = localDay(new Date())
+    return delay(this.db.sales.filter((s) => s.status === 'confirmed' && s.total > s.amountPaid)
+      .sort((a, b) => a.soldAt.localeCompare(b.soldAt))
+      .map((s) => {
+        const c = this.customerName(s.customerId)
+        const due = s.dueDate ?? localDay(new Date(new Date(s.soldAt).getTime() + 30 * 86_400_000))
+        const last = this.db.followups.filter((f) => f.customerId === s.customerId && f.kind === 'debt').map((f) => f.createdAt).sort().at(-1) ?? null
+        return { saleId: s.id, reference: s.reference, soldAt: s.soldAt, dueDate: due, dueDateSet: !!s.dueDate, total: s.total, amountPaid: s.amountPaid,
+          balanceDue: s.total - s.amountPaid, daysOld: Math.round((new Date(today).getTime() - new Date(localDay(new Date(s.soldAt))).getTime()) / 86_400_000),
+          overdue: due < today, customerId: s.customerId, customerName: c.name, customerPhone: c.phone, lastReminderAt: last }
+      }))
+  }
+
+  // -- Phase 3 : CRM ---------------------------------------------------------
+  async upcomingBirthdays(days: number): Promise<BirthdayCandidate[]> {
+    this.require('customers.view')
+    const today = new Date(); today.setHours(0, 0, 0, 0)
+    const out: BirthdayCandidate[] = []
+    for (const c of this.db.customers) {
+      if (!c.birthDate) continue
+      const [y, m, d] = c.birthDate.split('-').map(Number)
+      let next = new Date(today.getFullYear(), m - 1, d)
+      if (next < today) next = new Date(today.getFullYear() + 1, m - 1, d)
+      const daysUntil = Math.round((next.getTime() - today.getTime()) / 86_400_000)
+      if (daysUntil > days) continue
+      const sales = this.db.sales.filter((s) => s.customerId === c.id && s.status === 'confirmed')
+      const devices = sales.flatMap((s) => s.items.filter((it) => it.serialId).map((it) => {
+        const v = this.db.variants.find((x) => x.id === it.variantId)!; const p = this.db.products.find((x) => x.id === v.productId)!
+        return { label: it.description, soldAt: s.soldAt, brand: p.brand, category: this.db.categories.find((k) => k.id === p.categoryId)!.slug }
+      })).sort((a, b) => b.soldAt.localeCompare(a.soldAt)).slice(0, 3)
+      const nowIso = new Date().toISOString()
+      out.push({ customerId: c.id, firstName: c.firstName, lastName: c.lastName, phone: c.phone, commune: c.commune, birthDate: c.birthDate,
+        marketingOptIn: !!c.marketingOptIn, notes: c.notes, nextBirthday: localDay(next), daysUntil, turning: next.getFullYear() - y,
+        purchases: sales.length, totalSpent: sales.reduce((a, s) => a + s.total, 0), balanceDue: sales.reduce((a, s) => a + s.total - s.amountPaid, 0),
+        lastPurchaseAt: sales.map((s) => s.soldAt).sort().at(-1) ?? null, devices,
+        nextWarrantyExpiry: this.db.warranties.filter((w) => w.customerId === c.id && w.status === 'active' && w.expiresAt >= nowIso)
+          .map((w) => w.expiresAt.slice(0, 10)).sort()[0] ?? null,
+        lastBirthdayFollowup: this.db.followups.filter((f) => f.customerId === c.id && f.kind === 'birthday').map((f) => f.createdAt).sort().at(-1) ?? null })
+    }
+    return delay(out.sort((a, b) => a.daysUntil - b.daysUntil || a.lastName.localeCompare(b.lastName)))
+  }
+
+  async listFollowups(customerId?: string, from?: Date): Promise<Followup[]> {
+    if (!this.can('customers.view') && !this.can('finance.view')) throw new BusinessError('Permission refusée')
+    return delay(this.db.followups.filter((f) => (!customerId || f.customerId === customerId) && (!from || f.createdAt >= from.toISOString()))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((f) => {
+        const end = new Date(new Date(f.createdAt).getTime() + 30 * 86_400_000).toISOString()
+        const conv = this.db.sales.filter((s) => s.customerId === f.customerId && s.status === 'confirmed' && s.soldAt >= f.createdAt && s.soldAt < end)
+        return { id: f.id, customerId: f.customerId, customerName: this.customerName(f.customerId).name ?? '', kind: f.kind, channel: f.channel,
+          offer: f.offer, message: f.message, createdAt: f.createdAt, createdByName: DEMO_USERS[f.createdBy.replace('demo-', '') as RoleCode] ?? null,
+          converted: conv.length > 0, convertedAmount: conv.reduce((a, s) => a + s.total, 0) }
+      }))
+  }
+
+  async logFollowup(customerId: string, kind: FollowupKind, channel: FollowupChannel, offer: string | null, message: string | null, at?: string, by?: string) {
+    if (!at) {
+      if (kind === 'debt') { if (!this.can('customers.manage') && !this.can('finance.view')) this.require('customers.manage') }
+      else this.require('customers.manage')
+    }
+    const c = this.db.customers.find((x) => x.id === customerId)
+    if (!c) throw new BusinessError('Client introuvable')
+    if ((kind === 'birthday' || kind === 'offer') && !c.marketingOptIn) {
+      throw new BusinessError("Ce client n'a pas accepté de recevoir des offres : recueillez d'abord son accord")
+    }
+    this.db.followups.push({ id: uid(), customerId, kind, channel, offer: offer?.trim() || null, message: message?.trim() || null,
+      createdAt: at ?? new Date().toISOString(), createdBy: by ?? this.session!.userId })
+    if (!at) this.save()
+  }
+
+  async setMarketingConsent(customerId: string, optIn: boolean) {
+    this.require('customers.manage')
+    this.db.customers.find((x) => x.id === customerId)!.marketingOptIn = optIn; this.save()
+  }
+
+  async getCrmSettings() { return delay(this.db.crm) }
+  async saveCrmSettings(c: CrmSettings) {
+    this.require('settings.manage')
+    if (!c.birthdayOffer.trim() || !c.birthdayMessage.trim()) throw new BusinessError('Offre et message obligatoires')
+    this.db.crm = { birthdayOffer: c.birthdayOffer.trim(), birthdayMessage: c.birthdayMessage.trim() }; this.save()
+  }
+
   // -- Tableau de bord -------------------------------------------------------
   async dashboard(from: Date, to: Date): Promise<DashboardSummary> {
     this.require('dashboard.view')
@@ -454,7 +735,7 @@ export class DemoApi implements Api {
     if (!c) throw new BusinessError('Client introuvable')
     const sales = this.db.sales.filter((s) => s.customerId === id).sort((a, b) => b.soldAt.localeCompare(a.soldAt))
     const now = new Date().toISOString()
-    return delay({ ...c, sales: sales.map((s) => this.toSummary(s)),
+    return delay({ ...c, followups: await this.listFollowups(id), sales: sales.map((s) => this.toSummary(s)),
       warranties: this.db.warranties.filter((w) => w.customerId === id).sort((a, b) => b.expiresAt.localeCompare(a.expiresAt)).map((w) => {
         const sale = this.db.sales.find((s) => s.id === w.saleId)!
         const it = sale.items.find((i) => i.id === w.saleItemId)!
@@ -580,9 +861,10 @@ export class DemoApi implements Api {
     const due = this.purchaseTotal(p) - p.amountPaid
     if (p.status === 'cancelled') throw new BusinessError('Achat annulé')
     if (amount <= 0 || amount > due) throw new BusinessError(`Montant invalide : reste dû ${due.toLocaleString('fr-FR')} FCFA`)
+    if (!at) this.assertFunds(accountId, amount)
     const when = at ?? new Date().toISOString()
     this.db.payments.push({ id: uid(), saleId: null, purchaseId, method, accountId, amount, paidAt: when })
-    this.db.accountTx.push({ id: uid(), accountId, amount: -amount, occurredAt: when, kind: 'purchase_payment' })
+    this.addTx(accountId, 'purchase_payment', -amount, when, `Paiement ${p.reference}`, p.reference)
     p.amountPaid += amount; this.save()
   }
 
@@ -600,6 +882,8 @@ export class DemoApi implements Api {
   /** Jeu de données : fournisseurs et achats récents (dont un partiellement reçu, avec dette) */
   seedPurchasing() {
     const sup = (name: string, country: string, phone: string, contactName: string) => {
+      const found = this.db.suppliers.find((x) => x.name === name)
+      if (found) return found.id
       const s: Supplier = { id: uid(), name, contactName, phone, email: null, address: null, country, notes: null }
       this.db.suppliers.push(s); return s.id
     }
@@ -625,7 +909,7 @@ export class DemoApi implements Api {
       items: [{ variantId: v('GALAXYA55').id, quantity: 4, unitCost: 188000 }, { variantId: v('AIRPODSPRO').id, quantity: 6, unitCost: 124000 }] }, days(6))
     const p2 = this.db.purchases[a + 1]
     void this.receivePurchase(p2.id, [{ purchaseItemId: p2.items[1].id, quantity: 6, serials: [] }], days(4))
-    void this.paySupplier(p2.id, 'wave', acc('wave'), 500000, undefined, days(4))
+    void this.paySupplier(p2.id, 'bank_transfer', acc('bank'), 500000, undefined, days(4))
 
     // 3. Commande en attente de livraison
     void this.createPurchase({ supplierId: dubai, shippingFees: 60000, otherFees: 0, expectedAt: days(-5).slice(0, 10),
@@ -684,6 +968,15 @@ export class DemoApi implements Api {
     const methods: [PaymentMethod, string, number][] = [['cash', 'cash', 0.38], ['wave', 'wave', 0.3], ['orange_money', 'orange_money', 0.2], ['mtn_momo', 'mtn_momo', 0.07], ['bank_transfer', 'bank', 0.05]]
     const sellers = ['demo-admin', 'demo-sales_lead', 'demo-cashier', 'demo-cashier']
     const now = new Date()
+    const spend = (day: Date, catName: string, description: string, amount: number, type: string, method: PaymentMethod) => {
+      const c = this.db.expenseCategories.find((x) => x.name === catName)!
+      const at = new Date(day); at.setHours(11)
+      if (at > now || (type !== 'bank' && this.balance(acc(type)) < amount)) return
+      const reference = this.nextRef('DEP')
+      this.db.expenses.push({ id: uid(), reference, amount, date: localDay(day), categoryId: c.id, categoryIsCogs: c.isCogs, description, method,
+        accountId: acc(type), receipt: null, status: 'recorded', cancellationReason: null, createdAt: at.toISOString() })
+      this.addTx(acc(type), 'expense', -amount, at.toISOString(), description, reference)
+    }
     for (let d = 89; d >= 0; d--) {
       const day = new Date(now); day.setDate(now.getDate() - d); day.setHours(9, 0, 0, 0)
       const n = Math.floor(rnd() * 4) + (day.getDay() === 6 ? 3 : 1)
@@ -708,19 +1001,35 @@ export class DemoApi implements Api {
         let r = rnd(), m = methods[0]
         for (const x of methods) { if (r < x[2]) { m = x; break } r -= x[2] }
         const credit = total > 300000 && rnd() < 0.12
-        const customer = rnd() < 0.7 || credit ? pick(this.db.customers).id : null
+        // Le 2e client garde un seul achat ancien (démonstration de l'offre de reprise)
+        const customer = rnd() < 0.7 || credit ? pick(this.db.customers.filter((_, i) => i !== 1)).id : null
         const channel: SalesChannel = rnd() < 0.72 ? 'store' : rnd() < 0.6 ? 'whatsapp' : 'website'
-        this.createSale({ customerId: customer, channel, items: lines,
+        this.createSale({ customerId: customer, channel, items: lines, dueDate: credit ? localDay(new Date(at.getTime() + 30 * 86_400_000)) : null,
           payments: [{ method: m[0], accountId: acc(m[1]), amount: credit ? Math.round(total * 0.5 / 1000) * 1000 : total }] }, at.toISOString(), pick(sellers))
       }
-      if (day.getDate() === 1 || d === 89) {
-        this.db.expenses.push({ id: uid(), amount: 450000, date: day.toISOString().slice(0, 10), categoryIsCogs: false })
-        this.db.accountTx.push({ id: uid(), accountId: acc('bank'), amount: -450000, occurredAt: day.toISOString(), kind: 'expense' })
-      }
-      if (d % 7 === 0) {
-        const amount = 25000 + Math.floor(rnd() * 40000)
-        this.db.expenses.push({ id: uid(), amount, date: day.toISOString().slice(0, 10), categoryIsCogs: false })
-        this.db.accountTx.push({ id: uid(), accountId: acc('cash'), amount: -amount, occurredAt: day.toISOString(), kind: 'expense' })
+      // Charges courantes (dates réalistes, comptes cohérents)
+      const dom = day.getDate(), lastDom = new Date(day.getFullYear(), day.getMonth() + 1, 0).getDate()
+      if (dom === 1 || d === 89) spend(day, 'Loyer', 'Loyer boutique Treichville', 450000, 'bank', 'bank_transfer')
+      if (dom === 5) spend(day, 'Électricité', 'Facture CIE', 52000 + Math.floor(rnd() * 20) * 1000, 'cash', 'cash')
+      if (dom === 10) spend(day, 'Internet', 'Abonnement fibre Orange', 35000, 'wave', 'wave')
+      if (dom === 15) spend(day, 'Publicité', 'Campagne Facebook / Instagram', 100000, 'orange_money', 'orange_money')
+      if (dom === 28) spend(day, 'Salaires', 'Salaires du personnel', 650000, 'bank', 'bank_transfer')
+      if (dom === lastDom) spend(day, 'Frais bancaires', 'Frais de tenue de compte', 7500, 'bank', 'bank_transfer')
+      if (d % 7 === 0) spend(day, 'Transport', 'Courses et livraisons', 25000 + Math.floor(rnd() * 40) * 1000, 'cash', 'cash')
+      if (d % 19 === 3) this.recordOtherIncome('Configuration et transfert de données', 15000 + Math.floor(rnd() * 5) * 5000, acc('cash'), new Date(day.getTime() + 5 * 3_600_000).toISOString(), true)
+      // Versement hebdomadaire de la caisse et des mobile money à la banque (virement interne)
+      if (day.getDay() === 6) {
+        const at = new Date(day); at.setHours(19)
+        for (const [type, keep] of [['cash', 150000], ['wave', 100000], ['orange_money', 100000], ['mtn_momo', 50000]] as const) {
+          const amt = Math.floor((this.balance(acc(type)) - keep) / 10000) * 10000
+          if (amt > 0) this.transferFunds(acc(type), acc('bank'), amt, 'Versement banque', at.toISOString())
+        }
+        // Règlement progressif du stock initial acheté à crédit (garde 3 M en banque)
+        const init = this.db.purchases.find((x) => x.supplierInvoiceRef === 'GMT-STOCK-INIT')
+        if (init) {
+          const amt = Math.min(this.purchaseTotal(init) - init.amountPaid, Math.floor((this.balance(acc('bank')) - 3_000_000) / 100_000) * 100_000)
+          if (amt > 0) void this.paySupplier(init.id, 'bank_transfer', acc('bank'), amt, undefined, new Date(at.getTime() + 3_600_000).toISOString())
+        }
       }
     }
   }
@@ -751,10 +1060,13 @@ function seed(): DemoDb {
     employees: (Object.keys(DEMO_USERS) as RoleCode[]).map((r) => ({ id: uid(), profileId: `demo-${r}`, fullName: DEMO_USERS[r],
       phone: null, jobTitle: ROLES[r].name, hiredAt: null, status: 'active' as const, roleName: ROLES[r].name, commissionRate: r === 'cashier' || r === 'sales_lead' ? 5 : 0 })),
     accounts: [
-      { id: uid(), name: 'Caisse boutique', accountType: 'cash' }, { id: uid(), name: 'Orange Money', accountType: 'orange_money' },
-      { id: uid(), name: 'MTN MoMo', accountType: 'mtn_momo' }, { id: uid(), name: 'Wave', accountType: 'wave' },
-      { id: uid(), name: 'Banque', accountType: 'bank' },
+      { id: uid(), name: 'Caisse boutique', accountType: 'cash', isActive: true }, { id: uid(), name: 'Orange Money', accountType: 'orange_money', isActive: true },
+      { id: uid(), name: 'MTN MoMo', accountType: 'mtn_momo', isActive: true }, { id: uid(), name: 'Wave', accountType: 'wave', isActive: true },
+      { id: uid(), name: 'Banque', accountType: 'bank', isActive: true },
     ],
+    expenseCategories: ([['Loyer', false], ['Salaires', false], ['Transport', false], ['Électricité', false], ['Internet', false], ['Publicité', false],
+      ['Approvisionnement', true], ['Frais bancaires', false], ['Autres charges', false]] as const).map(([name, isCogs]) => ({ id: uid(), name, isCogs })),
+    otherIncomes: [], followups: [], crm: { ...DEFAULT_CRM },
     accountTx: [],
     warrantyRules: [
       { categorySlug: 'iphone', condition: 'new', months: 6, type: 'manufacturer+shop', conditions: "Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d'achat." },
@@ -797,6 +1109,7 @@ function seed(): DemoDb {
     ['Manette DualSense', 'Sony', 'jeux', false, 'new', null, 'Blanc', 55000, 41000, 2, 2],
   ]
   const floor = new Map<string, number>()
+  const initItems: DPurchaseItem[] = []
   for (const [name, brand, slug, ser, cond, storage, color, price, cost, qty, threshold] of catalogue) {
     const productId = uid(), variantId = uid()
     db.products.push({ id: productId, name, brand, categoryId: cat(slug), isSerialized: ser, warrantyMonths: null })
@@ -806,6 +1119,7 @@ function seed(): DemoDb {
     floor.set(variantId, qty)
     // Stock initial « historique » (90 jours) pour alimenter les ventes de démonstration
     const total = ser ? qty + 22 : qty + 60
+    initItems.push({ id: uid(), variantId, qtyOrdered: total, qtyReceived: total, unitCost: cost, landedUnitCost: cost })
     if (ser) {
       for (let i = 0; i < total; i++) {
         const id = uid(); const c = Math.round(cost * (0.95 + rnd() * 0.1) / 1000) * 1000
@@ -818,6 +1132,11 @@ function seed(): DemoDb {
       ;(api as unknown as { addMovement: (m: object) => void }).addMovement({ variantId, serialId: null, type: 'opening', quantity: total, unitCost: cost, reason: 'Stock initial', reference: 'ENT-INIT', occurredAt: daysAgo(95) })
     }
   }
+  // Le stock initial a été acheté à crédit au grossiste : il est réglé chaque semaine depuis la banque
+  db.suppliers.push({ id: uid(), name: 'Gulf Mobile Trading', contactName: 'Ahmed', phone: '+971 4 000 0000', email: null, address: null, country: 'Émirats arabes unis', notes: null })
+  db.purchases.push({ id: uid(), reference: (api as unknown as { nextRef: (p: string) => string }).nextRef('ACH'), supplierId: db.suppliers[0].id, status: 'received',
+    orderedAt: daysAgo(96), expectedAt: null, supplierInvoiceRef: 'GMT-STOCK-INIT', shippingFees: 0, otherFees: 0,
+    notes: "Stock initial (reprise de l'existant), réglé par virements hebdomadaires", amountPaid: 0, items: initItems, createdAt: daysAgo(96) })
   const first = ['Koffi', 'Aya', 'Yao', 'Adjoua', 'Moussa', 'Fatou', 'Kouamé', 'Mariam', 'Jean-Marc', 'Aminata', 'Didier', 'Salimata', 'Hervé', 'Nadia', 'Ange']
   const last = ['Kouassi', 'Koné', 'Traoré', 'Yao', 'Bamba', 'Ouattara', 'N\'Guessan', 'Diallo', 'Kouadio', 'Coulibaly', 'Touré', 'Aka', 'Gbagbo', 'Brou', 'Konan']
   const communes = ['Treichville', 'Cocody', 'Marcory', 'Yopougon', 'Plateau', 'Koumassi', 'Abobo', 'Port-Bouët', 'Bingerville', 'Adjamé']
@@ -825,12 +1144,40 @@ function seed(): DemoDb {
     const birth = new Date(1975 + Math.floor(rnd() * 30), Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 28))
     db.customers.push({ id: uid(), firstName: first[i % first.length], lastName: last[(i * 7) % last.length],
       phone: '07' + String(10000000 + Math.floor(rnd() * 89999999)), email: null, commune: communes[i % communes.length],
-      birthDate: birth.toISOString().slice(0, 10), notes: null, createdAt: daysAgo(100 - i) })
+      birthDate: localDay(birth), notes: null, marketingOptIn: rnd() < 0.8, createdAt: daysAgo(100 - i) })
   }
-  // Un client fête son anniversaire aujourd'hui (démonstration des relances)
-  db.customers[0].birthDate = `1992-${new Date().toISOString().slice(5, 10)}`
-  db.accountTx.push(...db.accounts.map((a) => ({ id: uid(), accountId: a.id, amount: a.accountType === 'bank' ? 2_500_000 : a.accountType === 'cash' ? 300_000 : 0, occurredAt: daysAgo(95), kind: 'opening' })).filter((t) => t.amount))
+  // Anniversaires à venir (démonstration des relances) : aujourd'hui, dans 2, 5 et 12 jours
+  const inDays = (n: number, year: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${year}${localDay(d).slice(4)}` }
+  db.customers[0].birthDate = inDays(0, 1992); db.customers[0].marketingOptIn = true
+  db.customers[1].birthDate = inDays(2, 1986); db.customers[1].marketingOptIn = true
+  db.customers[2].birthDate = inDays(5, 1999); db.customers[2].marketingOptIn = false
+  db.customers[3].birthDate = inDays(12, 2001); db.customers[3].marketingOptIn = true
+  // Ouverture des comptes : la moitié du stock initial est réglée le jour même (apport), le reste à crédit
+  const initPurchase = db.purchases[0]
+  const upfront = Math.round(initPurchase.items.reduce((a, i) => a + i.qtyOrdered * i.unitCost, 0) / 2 / 100_000) * 100_000
+  db.accountTx.push(...db.accounts.map((a) => ({ id: uid(), accountId: a.id, amount: a.accountType === 'bank' ? 2_500_000 + upfront : a.accountType === 'cash' ? 300_000 : 0, occurredAt: daysAgo(95), kind: 'opening', description: "Solde d'ouverture", reference: null })).filter((t) => t.amount))
+  void api.paySupplier(initPurchase.id, 'bank_transfer', db.accounts.find((a) => a.accountType === 'bank')!.id, upfront, undefined, new Date(Date.now() - 95 * 86_400_000 + 3_600_000).toISOString())
+  // Un client a acheté un iPhone il y a 20 mois (suggestion de reprise)
+  const ip12 = db.variants.find((v) => v.sku.startsWith('IPHONE12'))!
+  const old = new Date(); old.setMonth(old.getMonth() - 20)
+  api.createSale({ customerId: db.customers[1].id, channel: 'store', items: [{ variantId: ip12.id, quantity: 1, unitPrice: 395000, discount: 0,
+    serialNumberId: db.serials.find((x) => x.variantId === ip12.id && x.status === 'available')!.id }],
+    payments: [{ method: 'cash', accountId: db.accounts[0].id, amount: 395000 }] }, old.toISOString(), 'demo-sales_lead')
   api.seedHistory(floor)
   api.seedPurchasing()
+  // Relances d'anniversaire passées (sur les 60 derniers jours) et rappels de solde
+  const today = new Date(); today.setHours(10, 0, 0, 0)
+  for (const c of db.customers) {
+    if (!c.birthDate || !c.marketingOptIn) continue
+    const bd = new Date(today.getFullYear(), Number(c.birthDate.slice(5, 7)) - 1, Number(c.birthDate.slice(8, 10)), 10)
+    const ago = (today.getTime() - bd.getTime()) / 86_400_000
+    if (ago >= 1 && ago <= 60 && rnd() < 0.8) {
+      void api.logFollowup(c.id, 'birthday', 'whatsapp', db.crm.birthdayOffer, null, bd.toISOString(), rnd() < 0.5 ? 'demo-sales_lead' : 'demo-cashier')
+    }
+  }
+  for (const s of db.sales.filter((x) => x.status === 'confirmed' && x.total > x.amountPaid && x.customerId).slice(0, 3)) {
+    const at = new Date(new Date(s.soldAt).getTime() + 20 * 86_400_000)
+    if (at < new Date()) void api.logFollowup(s.customerId!, 'debt', 'whatsapp', null, 'Rappel du solde restant', at.toISOString(), 'demo-accountant')
+  }
   return db
 }

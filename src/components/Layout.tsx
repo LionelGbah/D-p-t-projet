@@ -19,7 +19,7 @@ export const NAV: NavItem[] = [
   { to: '/clients', label: 'Clients', icon: Users, perm: 'customers.view' },
   { to: '/garanties', label: 'Garanties & SAV', icon: ShieldCheck, perm: 'warranties.view' },
   { to: '/achats', label: 'Achats & fournisseurs', icon: Truck, perm: 'purchases.view' },
-  { to: '/finances', label: 'Finances', icon: Wallet, perm: 'finance.view', phase: 3 },
+  { to: '/finances', label: 'Finances', icon: Wallet, perm: 'finance.view' },
   { to: '/commandes', label: 'Commandes & livraisons', icon: ClipboardList, perm: 'orders.view', phase: 5 },
   { to: '/equipe', label: 'Employés', icon: UserCog, perm: 'employees.view' },
   { to: '/rapports', label: 'Rapports', icon: BarChart3, perm: 'reports.sales', phase: 6 },

@@ -97,12 +97,14 @@ export interface Customer {
   commune: string | null
   birthDate: string | null
   notes: string | null
+  /** Accord du client pour recevoir des offres (WhatsApp, SMS) */
+  marketingOptIn: boolean
   createdAt: string
 }
 
 export interface CustomerStats { purchases: number; totalSpent: number; balanceDue: number; lastPurchaseAt: string | null }
 
-export interface FinancialAccount { id: string; name: string; accountType: string; balance: number | null }
+export interface FinancialAccount { id: string; name: string; accountType: string; balance: number | null; isActive?: boolean }
 
 export interface CartLine {
   variantId: string
@@ -254,6 +256,7 @@ export interface NewPurchaseInput {
 export interface ReceptionLine { purchaseItemId: string; quantity: number; serials: SerialInput[] }
 
 export interface CustomerDetail extends Customer, CustomerStats {
+  followups: Followup[]
   sales: SaleSummary[]
   warranties: { number: string; description: string; imei: string | null; expiresAt: string; status: string }[]
 }
@@ -271,3 +274,133 @@ export interface Employee {
 }
 export interface Role { id: string; code: RoleCode | string; name: string }
 export interface InviteEmployeeInput { email: string; fullName: string; phone?: string; jobTitle: string; roleId: string; hiredAt?: string; commissionRate: number }
+
+// ---------------------------------------------------------------------------
+// Phase 3 — Finances
+// ---------------------------------------------------------------------------
+export type AccountType = 'cash' | 'orange_money' | 'mtn_momo' | 'wave' | 'bank' | 'other'
+export type AccountTxKind =
+  | 'opening' | 'sale_receipt' | 'sale_refund' | 'purchase_payment' | 'supplier_refund' | 'expense' | 'expense_reversal'
+  | 'transfer_in' | 'transfer_out' | 'other_income' | 'adjustment'
+
+export interface FinanceReport {
+  revenue: number
+  salesCount: number
+  deliveryFees: number
+  cogs: number
+  grossMargin: number
+  operatingExpenses: number
+  supplyExpenses: number
+  otherIncome: number
+  operatingResult: number
+  netResult: number
+  collected: number
+  disbursed: number
+  cashAvailable: number
+  stockValue: number
+  receivables: number
+  receivablesOverdue: number
+  payables: number
+  expensesByCategory: { category: string; isCogs: boolean; amount: number }[]
+  receivablesAging: { bucket: '0-30' | '31-60' | '61-90' | '90+'; amount: number; count: number }[]
+  trend: { month: string; revenue: number; grossMargin: number; operatingExpenses: number }[]
+}
+
+export interface ExpenseCategory { id: string; name: string; isCogs: boolean }
+
+export interface Expense {
+  id: string
+  reference: string
+  date: string
+  categoryId: string
+  categoryName: string
+  isCogs: boolean
+  description: string
+  amount: number
+  method: PaymentMethod
+  accountName: string
+  receiptPath: string | null
+  status: 'recorded' | 'cancelled'
+  cancellationReason: string | null
+}
+
+export interface NewExpenseInput {
+  categoryId: string
+  description: string
+  amount: number
+  date: string
+  method: PaymentMethod
+  accountId: string
+  receipt?: File | null
+}
+
+export interface AccountTransaction {
+  id: string
+  accountId: string
+  accountName: string
+  kind: AccountTxKind
+  amount: number
+  occurredAt: string
+  description: string | null
+  reference: string | null
+}
+
+export interface Receivable {
+  saleId: string
+  reference: string
+  soldAt: string
+  dueDate: string
+  dueDateSet: boolean
+  total: number
+  amountPaid: number
+  balanceDue: number
+  daysOld: number
+  overdue: boolean
+  customerId: string | null
+  customerName: string | null
+  customerPhone: string | null
+  lastReminderAt: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 — CRM : anniversaires et relances
+// ---------------------------------------------------------------------------
+export type FollowupKind = 'birthday' | 'offer' | 'debt' | 'after_sale' | 'other'
+export type FollowupChannel = 'whatsapp' | 'sms' | 'call' | 'in_store' | 'email'
+
+export interface BirthdayCandidate {
+  customerId: string
+  firstName: string | null
+  lastName: string
+  phone: string
+  commune: string | null
+  birthDate: string
+  marketingOptIn: boolean
+  notes: string | null
+  nextBirthday: string
+  daysUntil: number
+  turning: number
+  purchases: number
+  totalSpent: number
+  balanceDue: number
+  lastPurchaseAt: string | null
+  devices: { label: string; soldAt: string; brand: string | null; category: string }[]
+  nextWarrantyExpiry: string | null
+  lastBirthdayFollowup: string | null
+}
+
+export interface Followup {
+  id: string
+  customerId: string
+  customerName: string
+  kind: FollowupKind
+  channel: FollowupChannel
+  offer: string | null
+  message: string | null
+  createdAt: string
+  createdByName: string | null
+  converted: boolean
+  convertedAmount: number
+}
+
+export interface CrmSettings { birthdayOffer: string; birthdayMessage: string }

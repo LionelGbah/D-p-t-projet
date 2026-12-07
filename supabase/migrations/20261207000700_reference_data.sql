@@ -69,7 +69,7 @@ begin
   for r in select * from (values
     ('admin',      'Administrateur / Directeur', null::text[]),
     ('sales_lead', 'Responsable commercial', array['dashboard.view','products.view','products.manage','stock.view','stock.reserve',
-        'sales.view','sales.create','sales.credit','sales.discount.override','payments.collect','customers.view','customers.manage',
+        'sales.view','sales.create','sales.credit','payments.collect','customers.view','customers.manage',
         'warranties.view','service.view','service.manage','orders.view','orders.manage','reports.sales','reports.export']),
     ('stock_keeper','Gestionnaire de stock', array['dashboard.view','products.view','products.manage','products.import',
         'products.cost.view','stock.view','stock.entry','stock.adjust','stock.reserve','stock.inventory','stock.transfer',
@@ -107,7 +107,7 @@ begin
   -- Règles de garantie initiales (modifiables par la direction)
   select id into v_cat from public.categories where org_id = v_org and slug = 'iphone';
   insert into public.warranty_rules (org_id, name, category_id, condition, duration_months, warranty_type, conditions_text) values
-    (v_org, 'iPhone neuf scellé', v_cat, 'new', 12, 'manufacturer+shop', 'Garantie constructeur Apple + garantie complémentaire boutique selon politique commerciale.'),
+    (v_org, 'iPhone neuf scellé', v_cat, 'new', 6, 'manufacturer+shop', 'Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d''achat.'),
     (v_org, 'iPhone quasi neuf', v_cat, 'like_new', 3, 'shop', 'Garantie boutique 3 mois. Exclut casse, oxydation, ouverture par un tiers.'),
     (v_org, 'iPhone seconde main', v_cat, 'used', 1, 'shop', 'Garantie boutique 1 mois. Exclut casse, oxydation, ouverture par un tiers.');
   select id into v_cat from public.categories where org_id = v_org and slug = 'ordinateurs';
@@ -128,9 +128,10 @@ begin
     (v_org, 'Frais bancaires', false), (v_org, 'Autres charges', false);
 
   insert into public.settings (org_id, key, value) values
-    (v_org, 'sales.max_discount_percent', '10'),
+    (v_org, 'sales.max_discount_percent', '0'),   -- décision DG : aucune remise sans son accord
     (v_org, 'company.slogan', '"L''innovation à votre portée."'),
     (v_org, 'company.website', '"https://idebatech.com"'),
+    (v_org, 'tax.vat_registered', 'false'),   -- non assujettie : pas de TVA sur les reçus
     (v_org, 'tax.vat_rate', '0'),
     (v_org, 'receipt.footer', '"Merci pour votre confiance — IDEBA TECH"');
   return v_org;

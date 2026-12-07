@@ -136,11 +136,11 @@ begin
   end loop;
 
   -- 2. Remise autorisée (écart prix catalogue → prix net)
-  v_max_disc := public.setting_numeric('sales.max_discount_percent', 10);
+  v_max_disc := public.setting_numeric('sales.max_discount_percent', 0);
   if v_subtotal > 0 and (v_subtotal - v_net) / v_subtotal * 100 > v_max_disc
      and not public.has_permission('sales.discount.override') then
-    raise exception 'Remise de %%% supérieure au maximum autorisé (%%%). Validation d''un responsable requise.',
-      round((v_subtotal - v_net) / v_subtotal * 100, 1), v_max_disc using errcode = '42501';
+    raise exception 'Remise de % FCFA non autorisée (plafond : %%%). Seul le Directeur général peut accorder cette remise.',
+      v_subtotal - v_net, v_max_disc using errcode = '42501';
   end if;
 
   v_total := v_net + v_delivery;
@@ -696,5 +696,32 @@ begin
                case when v_fin then sum(gross_margin) end as margin, count(*) as sales
         from s group by 1) x)
   ) into v;
+  return v;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- ÉQUIPE : commissions des vendeurs
+-- Décision DG : commission = taux du vendeur × marge des ARTICLES vendus
+-- (prix net de remise − coût réel), hors frais de livraison.
+-- Une ligne vendue à perte diminue la commission. Ventes annulées exclues.
+-- ---------------------------------------------------------------------
+create or replace function public.commission_report(p_from timestamptz, p_to timestamptz) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare v_org uuid := public.current_org_id(); v jsonb;
+begin
+  perform public.require_permission('employees.manage');
+  select coalesce(jsonb_agg(x order by x.commission desc), '[]'::jsonb) into v from (
+    select e.id as employee_id, e.full_name, e.commission_rate,
+           count(distinct s.id) as sales_count,
+           coalesce(sum(si.line_total), 0) as revenue,
+           coalesce(sum(si.line_total - si.line_cost), 0) as items_margin,
+           round(coalesce(sum(si.line_total - si.line_cost), 0) * e.commission_rate / 100) as commission
+    from public.employees e
+    left join public.sales s on s.seller_id = e.profile_id and s.org_id = v_org and s.status = 'confirmed'
+                            and s.sold_at >= p_from and s.sold_at < p_to
+    left join public.sale_items si on si.sale_id = s.id
+    where e.org_id = v_org and e.profile_id is not null
+    group by e.id
+  ) x;
   return v;
 end $$;

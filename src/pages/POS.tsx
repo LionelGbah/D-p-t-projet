@@ -16,6 +16,8 @@ const METHODS: PaymentMethod[] = ['cash', 'orange_money', 'mtn_momo', 'wave', 'b
 export default function POS() {
   const api = useApi()
   const { can } = useAuth()
+  // Décision DG : seul le Directeur général accorde des remises
+  const canDiscount = can('sales.discount.override')
   const variants = useAsync(() => api.listVariants(), [api])
   const customers = useAsync(() => api.listCustomers(), [api])
   const accounts = useAsync(() => api.listAccounts(), [api])
@@ -145,8 +147,12 @@ export default function POS() {
                       <button className="p-1.5" onClick={() => (l.quantity < l.v.available ? update(l.key, { quantity: l.quantity + 1 }) : setError('Stock insuffisant'))} aria-label="Plus"><Plus size={14} /></button>
                     </div>
                   )}
-                  <label className="text-[10px] text-slate-500">Prix unit.<Input type="number" className="py-1.5 text-sm" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: Number(e.target.value) })} /></label>
-                  <label className="text-[10px] text-slate-500">Remise<Input type="number" className="py-1.5 text-sm" value={l.discount || ''} onChange={(e) => update(l.key, { discount: Number(e.target.value) })} /></label>
+                  {canDiscount ? (<>
+                    <label className="text-[10px] text-slate-500">Prix unit.<Input type="number" className="py-1.5 text-sm" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: Number(e.target.value) })} /></label>
+                    <label className="text-[10px] text-slate-500">Remise<Input type="number" className="py-1.5 text-sm" value={l.discount || ''} onChange={(e) => update(l.key, { discount: Number(e.target.value) })} /></label>
+                  </>) : (
+                    <span className="tabular col-span-2 text-right text-sm font-medium">{money(l.unitPrice * l.quantity)}</span>
+                  )}
                 </div>
               </li>
             ))}

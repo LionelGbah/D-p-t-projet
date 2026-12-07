@@ -60,28 +60,27 @@ erDiagram
 
 | Règle | Valeur par défaut | Où la modifier |
 |---|---|---|
-| Remise maximale sans validation | 10 % du prix catalogue | `settings.sales.max_discount_percent` ; permission `sales.discount.override` |
+| Remise | **Aucune remise sans le Directeur général** (plafond 0 %, seul le rôle Directeur a `sales.discount.override`) | Le DG peut relever `settings.sales.max_discount_percent` |
 | Vente à crédit / avec acompte | Client identifié obligatoire + permission `sales.credit` (pas le caissier par défaut) | Rôles |
-| Garantie iPhone neuf | 12 mois (constructeur + boutique) | `warranty_rules` |
+| Annulation d'une vente | Directeur uniquement, sans limite de délai | Rôles |
+| Garantie iPhone neuf scellé | Garantie Apple 12 mois (prise en charge Apple) **+ garantie boutique 6 mois** à compter de l'achat | `warranty_rules` |
 | Garantie iPhone quasi neuf / seconde main | 3 mois / 1 mois | `warranty_rules` |
 | Garantie ordinateurs | 6 mois | `warranty_rules` |
 | Autres produits | 1 mois (règle par défaut) ; surcharge possible par produit | `warranty_rules`, `products.warranty_months` |
+| Commissions | **Taux du vendeur × marge des articles** (prix net de remise − coût réel), hors livraison ; ventes annulées exclues ; une vente à perte réduit la commission | `employees.commission_rate`, fonction `commission_report` |
+| TVA | **Non assujettie** : aucune TVA sur les reçus | `settings.tax.vat_registered = false` |
 | Seuil d'alerte stock | 2 par défaut, réglable par variante | Fiche produit |
 | Régularisation de stock | Justification obligatoire ; IMEI obligatoire pour un appareil | — |
 
-**Questions ouvertes pour la direction :**
-1. Durée exacte de la garantie complémentaire boutique sur les iPhone neufs scellés ?
-2. Le caissier peut-il accorder une remise, et jusqu'à combien ?
-3. Qui peut annuler une vente, et jusqu'à combien de jours après ?
-4. Taux de commission des vendeurs : sur le CA ou sur la marge ?
-5. TVA : l'entreprise y est-elle assujettie (le reçu doit-il la mentionner) ?
+Décisions validées par la direction le 7 décembre 2026.
 
 ## 4. Rôles par défaut (§4)
 
 | Permission clé | Directeur | Resp. commercial | Gest. stock | Caissier | Comptable |
 |---|:-:|:-:|:-:|:-:|:-:|
 | Vendre / encaisser | ✓ | ✓ | | ✓ | encaisser |
-| Crédit, remise > plafond | ✓ | ✓ | | | |
+| Crédit | ✓ | ✓ | | | |
+| Accorder une remise | ✓ | | | | |
 | Annuler une vente | ✓ | | | | |
 | Voir coûts et valeur du stock | ✓ | | ✓ | | ✓ |
 | Entrées / régularisations de stock | ✓ | | ✓ | | |

@@ -168,13 +168,46 @@ select pg_temp.check((select status = 'partially_received' and balance_due = 550
   'Achat : réception partielle, dette fournisseur 55 000');
 
 -- ---------------------------------------------------------------------
+-- Décisions de la direction (07/12/2026)
+-- ---------------------------------------------------------------------
+-- Garantie iPhone neuf : 6 mois boutique (en plus de la garantie Apple)
+insert into public.product_variants (org_id, product_id, sku, storage, color, condition, sale_price)
+select public.current_org_id(), id, 'IP15P-256-NT-N', '256 Go', 'Titane naturel', 'new', 820000 from public.products where name = 'iPhone 15 Pro';
+select pg_temp.check((select duration_months = 6 and warranty_type = 'manufacturer+shop'
+                      from public.resolve_warranty_rule((select id from public.product_variants where sku = 'IP15P-256-NT-N'))),
+  'DG : garantie boutique iPhone neuf = 6 mois (+ garantie Apple)');
+
+-- Remise : seul le DG peut l'accorder
+select pg_temp.check((select (public.create_sale(jsonb_build_object('items', jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = 'CHG-USBC-20W'), 'discount', 1000)),
+     'payments', jsonb_build_array(jsonb_build_object('method','cash','account_id',
+        (select id from public.financial_accounts where name = 'Caisse boutique'),'amount',14000))))->>'total')::numeric = 14000),
+  'DG : le directeur accorde une remise de 1 000 FCFA');
+select pg_temp.check(not exists (select 1 from public.role_permissions rp join public.roles r on r.id = rp.role_id
+                                 where r.code <> 'admin' and rp.permission_code = 'sales.discount.override'),
+  'DG : aucun autre rôle ne peut dépasser le plafond de remise');
+
+-- Commission = taux × marge des articles (ventes confirmées uniquement)
+update public.employees set commission_rate = 10 where profile_id = auth.uid();
+select r->>'commission' as commission, r->>'items_margin' as items_margin
+from jsonb_array_elements(public.commission_report(now() - interval '1 day', now() + interval '1 day')) r
+where r->>'full_name' = 'Lionel Gbah' \gset rep_
+reset role;   -- contrôle indépendant, avec accès aux coûts
+select pg_temp.check((select :'rep_items_margin'::numeric = sum(si.line_total - si.line_cost)
+                        and :'rep_commission'::numeric = round(sum(si.line_total - si.line_cost) * 0.10)
+                      from public.sales s join public.sale_items si on si.sale_id = s.id
+                      where s.seller_id = '00000000-0000-0000-0000-0000000000a1' and s.status = 'confirmed'),
+  'DG : commission = 10 % de la marge des articles (' || :'rep_commission' || ' FCFA), vente annulée exclue');
+set role authenticated;
+
+-- ---------------------------------------------------------------------
 -- 14. Permissions d'un caissier
 -- ---------------------------------------------------------------------
 reset role;
 select pg_temp.act_as('00000000-0000-0000-0000-0000000000c1');
 set role authenticated;
 
-select pg_temp.check((select count(*) = 2 from public.v_variant_stock), '14. caissier voit le catalogue');
+select pg_temp.check((select count(*) = 3 from public.v_variant_stock), '14. caissier voit le catalogue');
 select pg_temp.check((select bool_and(cost_price is null and stock_value is null) from public.v_variant_stock), '14. caissier ne voit pas les coûts');
 select pg_temp.check((select count(*) = 0 from public.v_sales_finance), '14. caissier ne voit pas les marges');
 select pg_temp.check((select count(*) = 0 from public.account_transactions), '14. caissier ne voit pas la trésorerie');
@@ -194,13 +227,26 @@ do $$ begin
      'payments', jsonb_build_array(jsonb_build_object('method','cash','account_id',
         (select id from public.financial_accounts where name = 'Caisse boutique'),'amount',10000))));
   raise exception 'ÉCHEC : remise excessive acceptée';
-exception when insufficient_privilege then raise notice 'OK  : 14. remise > 10 %% refusée au caissier';
+exception when insufficient_privilege then raise notice 'OK  : 14. remise refusée au caissier';
 end $$;
 do $$ begin
   perform public.create_sale(jsonb_build_object('customer_id', (select id from public.customers limit 1), 'items', jsonb_build_array(
      jsonb_build_object('variant_id', (select id from public.product_variants where sku = 'CHG-USBC-20W'))), 'payments', '[]'::jsonb));
   raise exception 'ÉCHEC : crédit accepté';
 exception when insufficient_privilege then raise notice 'OK  : 14. vente à crédit refusée au caissier';
+end $$;
+do $$ begin
+  perform public.create_sale(jsonb_build_object('items', jsonb_build_array(
+     jsonb_build_object('variant_id', (select id from public.product_variants where sku = 'CHG-USBC-20W'), 'discount', 500)),
+     'payments', jsonb_build_array(jsonb_build_object('method','cash','account_id',
+        (select id from public.financial_accounts where name = 'Caisse boutique'),'amount',14500))));
+  raise exception 'ÉCHEC : petite remise acceptée';
+exception when insufficient_privilege then raise notice 'OK  : DG : même une remise de 500 FCFA est refusée au caissier';
+end $$;
+do $$ begin
+  perform public.commission_report(now() - interval '1 day', now());
+  raise exception 'ÉCHEC : commissions visibles';
+exception when insufficient_privilege then raise notice 'OK  : 14. caissier ne voit pas le rapport de commissions';
 end $$;
 -- Le caissier vend normalement
 select pg_temp.check((select (public.create_sale(jsonb_build_object('items', jsonb_build_array(

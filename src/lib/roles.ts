@@ -17,7 +17,7 @@ export const ROLES: Record<RoleCode, { name: string; permissions: string[] }> = 
   sales_lead: {
     name: 'Responsable commercial',
     permissions: ['dashboard.view', 'products.view', 'products.manage', 'stock.view', 'stock.reserve', 'sales.view', 'sales.create',
-      'sales.credit', 'sales.discount.override', 'payments.collect', 'customers.view', 'customers.manage', 'warranties.view',
+      'sales.credit', 'payments.collect', 'customers.view', 'customers.manage', 'warranties.view',
       'service.view', 'service.manage', 'orders.view', 'orders.manage', 'reports.sales', 'reports.export'],
   },
   stock_keeper: {

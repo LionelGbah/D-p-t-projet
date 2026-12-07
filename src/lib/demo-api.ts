@@ -295,7 +295,7 @@ export class DemoApi implements Api {
     }
     const discountPct = subtotal > 0 ? ((subtotal - net) / subtotal) * 100 : 0
     if (!asUser && discountPct > this.db.settings.maxDiscountPercent && !this.can('sales.discount.override')) {
-      throw new BusinessError(`Remise de ${discountPct.toFixed(1)} % supérieure au maximum autorisé (${this.db.settings.maxDiscountPercent} %). Validation d'un responsable requise.`)
+      throw new BusinessError(`Remise de ${(subtotal - net).toLocaleString('fr-FR')} FCFA non autorisée (plafond : ${this.db.settings.maxDiscountPercent} %). Seul le Directeur général peut accorder cette remise.`)
     }
     const deliveryFee = input.deliveryFee ?? 0
     const total = net + deliveryFee
@@ -543,14 +543,14 @@ function seed(): DemoDb {
     ],
     accountTx: [],
     warrantyRules: [
-      { categorySlug: 'iphone', condition: 'new', months: 12, type: 'manufacturer+shop', conditions: 'Garantie constructeur Apple + garantie complémentaire boutique.' },
+      { categorySlug: 'iphone', condition: 'new', months: 6, type: 'manufacturer+shop', conditions: "Garantie constructeur Apple (12 mois, prise en charge par Apple) + garantie boutique IDEBA TECH de 6 mois à compter de la date d'achat." },
       { categorySlug: 'iphone', condition: 'like_new', months: 3, type: 'shop', conditions: 'Garantie boutique 3 mois. Exclut casse, oxydation, ouverture par un tiers.' },
       { categorySlug: 'iphone', condition: 'used', months: 1, type: 'shop', conditions: 'Garantie boutique 1 mois. Exclut casse, oxydation, ouverture par un tiers.' },
       { categorySlug: 'ordinateurs', condition: null, months: 6, type: 'shop', conditions: 'Garantie boutique 6 mois.' },
       { categorySlug: null, condition: null, months: 1, type: 'shop', conditions: 'Garantie boutique 1 mois.' },
     ],
     counters: {},
-    settings: { maxDiscountPercent: 10 },
+    settings: { maxDiscountPercent: 0 }, // décision DG : aucune remise sans son accord
   }
   const api = Object.create(DemoApi.prototype) as DemoApi
   Object.assign(api, { db, session: { userId: 'system', permissions: ROLES.admin.permissions } })

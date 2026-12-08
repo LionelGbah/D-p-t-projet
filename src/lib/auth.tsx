@@ -7,6 +7,9 @@ interface AuthCtx {
   api: Api | null
   session: Session | null
   loading: boolean
+  /** Invitation ou réinitialisation en cours : afficher l'écran « Choisir mon mot de passe » */
+  passwordSetup: 'invite' | 'recovery' | null
+  completePasswordSetup: (password: string) => Promise<void>
   can: (permission: string) => boolean
   signIn: (email: string, password: string) => Promise<void>
   demoSignIn: (role: RoleCode) => Promise<void>
@@ -19,11 +22,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [api, setApi] = useState<Api | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const [passwordSetup, setPasswordSetup] = useState<'invite' | 'recovery' | null>(null)
 
   useEffect(() => {
     getApi().then(async (a) => {
       setApi(a)
-      try { setSession(await a.restoreSession()) } finally { setLoading(false) }
+      try {
+        setSession(await a.restoreSession())
+        setPasswordSetup(a.pendingPasswordSetup?.() ?? null)
+      } finally { setLoading(false) }
     })
   }, [])
 
@@ -36,10 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const can = useCallback((p: string) => !!session?.permissions.includes(p), [session])
   const value: AuthCtx = {
-    api, session, loading, can,
+    api, session, loading, can, passwordSetup,
+    completePasswordSetup: async (p) => { await api!.setPassword!(p); setPasswordSetup(null) },
     signIn: async (e, p) => setSession(await api!.signIn(e, p)),
     demoSignIn: async (r) => setSession(await api!.demoSignIn!(r)),
-    signOut: async () => { await api!.signOut(); setSession(null) },
+    signOut: async () => { await api!.signOut(); setSession(null); setPasswordSetup(null) },
   }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

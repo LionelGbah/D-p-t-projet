@@ -12,9 +12,21 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [info, setInfo] = useState<string | null>(null)
+  const [linkError, setLinkError] = useState<string | null>(() => api?.authLinkError?.() ?? null)
+
+  const forgot = async () => {
+    setError(null); setInfo(null); setLinkError(null)
+    if (!email) { setError('Saisissez d\'abord votre adresse e-mail, puis cliquez à nouveau sur « Mot de passe oublié ».'); return }
+    setBusy(true)
+    try {
+      await api!.requestPasswordReset!(email)
+      setInfo(`Si un compte existe pour ${email}, un e-mail vient d'être envoyé. Ouvrez le lien qu'il contient pour choisir un nouveau mot de passe.`)
+    } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
+  }
 
   const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setError(null)
+    e.preventDefault(); setBusy(true); setError(null); setLinkError(null)
     try { await signIn(email, password) } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
   }
 
@@ -30,8 +42,11 @@ export default function Login() {
             <form onSubmit={submit} className="mt-6 space-y-4">
               <Field label="Adresse e-mail"><Input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
               <Field label="Mot de passe"><Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-              <ErrorBox message={error} />
+              <ErrorBox message={error ?? linkError} />
+              {info && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{info}</p>}
               <Button className="w-full" disabled={busy}>Se connecter</Button>
+              <button type="button" onClick={forgot} disabled={busy}
+                className="block w-full text-center text-sm text-brand-700 hover:underline disabled:opacity-50">Mot de passe oublié ?</button>
             </form>
           ) : (
             <div className="mt-6 space-y-2">

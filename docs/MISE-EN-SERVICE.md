@@ -59,7 +59,7 @@ Dans **Authentication → Sign In / Providers → Email** :
 Dans **Authentication → URL Configuration** :
 
 1. Dans « Site URL », mettez l'adresse définitive de l'application, par exemple `https://os.idebatech.com`.
-2. Ajoutez cette même adresse dans « Redirect URLs ». Le lien d'invitation des employés y renvoie.
+2. Ajoutez cette même adresse dans « Redirect URLs ». Les liens d'invitation et « Mot de passe oublié » y renvoient : l'application affiche alors l'écran « Choisissez votre mot de passe ».
 
 Dans **Authentication → Emails → SMTP Settings**, configurez un serveur d'envoi, par exemple l'adresse de la boutique ou un service transactionnel. Sans SMTP personnel, Supabase limite fortement le nombre d'e-mails d'invitation.
 

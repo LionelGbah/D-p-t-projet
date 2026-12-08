@@ -29,9 +29,42 @@ export class SupabaseApi implements Api {
   readonly mode = 'supabase' as const
   private sb: SupabaseClient
   private session: Session | null = null
+  private setupKind: 'invite' | 'recovery' | null = null
+  private linkError: string | null = null
 
   constructor(url: string, anonKey: string) {
-    this.sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true } })
+    // Le lien reçu par e-mail arrive avec #access_token=…&type=invite|recovery : on le lit avant que
+    // le client ne l'efface de l'adresse.
+    const hash = new URLSearchParams(typeof window !== 'undefined' ? window.location.hash.slice(1) : '')
+    const type = hash.get('type')
+    if (hash.get('access_token') && (type === 'invite' || type === 'recovery')) this.setupKind = type
+    if (hash.get('error')) {
+      this.linkError = hash.get('error_code') === 'otp_expired'
+        ? 'Ce lien a expiré ou a déjà été utilisé. Demandez un nouveau lien.'
+        : 'Ce lien n\'est pas valide. Demandez un nouveau lien.'
+      history.replaceState(null, '', window.location.pathname)
+    }
+    this.sb = createClient(url, anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
+    this.sb.auth.onAuthStateChange((event) => { if (event === 'PASSWORD_RECOVERY') this.setupKind = 'recovery' })
+  }
+
+  pendingPasswordSetup() { return this.setupKind }
+  authLinkError() { return this.linkError }
+
+  async setPassword(password: string) {
+    if (password.length < 8) throw new Error('Le mot de passe doit contenir au moins 8 caractères.')
+    const { error } = await this.sb.auth.updateUser({ password })
+    if (error) throw new Error(/different/i.test(error.message)
+      ? 'Choisissez un mot de passe différent de l\'ancien.'
+      : /weak|short|characters/i.test(error.message) ? 'Mot de passe trop faible : mélangez lettres et chiffres.'
+      : 'Impossible d\'enregistrer le mot de passe. Réessayez.')
+    this.setupKind = null
+  }
+
+  async requestPasswordReset(email: string) {
+    const { error } = await this.sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+    if (error && !/rate|seconds/i.test(error.message)) throw new Error('Envoi impossible pour le moment. Réessayez plus tard.')
+    if (error) throw new Error('Trop de demandes : patientez une minute avant de réessayer.')
   }
 
   private async loadSession(userId: string): Promise<Session> {

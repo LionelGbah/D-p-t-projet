@@ -9,6 +9,7 @@ import Login from './pages/Login'
 import Orders from './pages/Orders'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
+import SetPassword from './pages/SetPassword'
 import POS from './pages/POS'
 import Products from './pages/Products'
 import Purchases from './pages/Purchases'
@@ -23,9 +24,10 @@ function Guard({ perm, children }: { perm: string; children: React.ReactNode }) 
 }
 
 export default function App() {
-  const { session, loading } = useAuth()
+  const { session, loading, passwordSetup } = useAuth()
   if (loading) return <Spinner />
   if (!session) return <Login />
+  if (passwordSetup) return <SetPassword kind={passwordSetup} />
 
   const perm = (to: string) => NAV.find((n) => n.to === to)!.perm
   return (

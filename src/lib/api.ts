@@ -20,6 +20,12 @@ export interface Api {
   demoSignIn?(role: RoleCode): Promise<Session>
   restoreSession(): Promise<Session | null>
   signOut(): Promise<void>
+  /** Lien d'invitation ou de réinitialisation ouvert : l'utilisateur doit choisir son mot de passe */
+  pendingPasswordSetup?(): 'invite' | 'recovery' | null
+  /** Erreur portée par un lien d'e-mail (lien expiré, déjà utilisé…) */
+  authLinkError?(): string | null
+  setPassword?(password: string): Promise<void>
+  requestPasswordReset?(email: string): Promise<void>
 
   listCategories(): Promise<Category[]>
   listVariants(): Promise<VariantStock[]>
@@ -143,15 +149,17 @@ export interface Api {
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
-let instance: Api | null = null
-export async function getApi(): Promise<Api> {
-  if (instance) return instance
-  if (url && key) {
-    const { SupabaseApi } = await import('./supabase-api')
-    instance = new SupabaseApi(url, key)
-  } else {
+// Une seule instance, même si getApi est appelé deux fois en parallèle (React StrictMode) :
+// deux clients Supabase se disputeraient la session et le lien reçu par e-mail.
+let instance: Promise<Api> | null = null
+export function getApi(): Promise<Api> {
+  instance ??= (async () => {
+    if (url && key) {
+      const { SupabaseApi } = await import('./supabase-api')
+      return new SupabaseApi(url, key)
+    }
     const { DemoApi } = await import('./demo-api')
-    instance = new DemoApi()
-  }
+    return new DemoApi()
+  })()
   return instance
 }

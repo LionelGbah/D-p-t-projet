@@ -118,6 +118,9 @@ export interface Api {
   serviceReport(from: Date, to: Date): Promise<ServiceReport>
   getOrgSettings(): Promise<OrgSettings>
   saveOrgSettings(s: OrgSettings): Promise<void>
+  /** Cachet et signature (URL de données PNG/JPEG/WebP), null si absent */
+  getCompanyStamp(): Promise<string | null>
+  saveCompanyStamp(image: string | null): Promise<void>
   listWarrantyRules(): Promise<WarrantyRule[]>
   saveWarrantyRule(r: WarrantyRuleInput): Promise<string>
   listRolesPermissions(): Promise<{ permissions: PermissionInfo[]; roles: RoleDetail[] }>

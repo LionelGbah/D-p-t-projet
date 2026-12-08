@@ -150,5 +150,5 @@ Circuit d'une commande (RPC uniquement, écritures directes révoquées) : `crea
 3. ~~Import CSV du catalogue~~ : livré (`import_catalog`, `import_customers`, vérification sans écriture puis import tout ou rien).
 4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17) — voir `docs/MISE-EN-SERVICE.md`.
 5. Shopify : renvoyer le statut « expédiée » à Shopify et gérer les remboursements web.
-6. Image du cachet et de la signature sur les reçus et les pro forma.
+6. ~~Image du cachet et de la signature~~ : livré (table `org_assets`, `save_company_stamp`, déposé dans Paramètres → Entreprise, jamais versionné).
 7. Mode hors ligne avec file d'attente des ventes.

@@ -10,6 +10,8 @@ export const COMPANY = {
   phone: '07 59 992 988',
   web: 'idebatech.com',
   email: 'idebatech@gmail.com',
+  /** Cachet et signature (URL de données), déposé dans Paramètres → Entreprise ; jamais versionné */
+  stamp: null as string | null,
 }
 
 export function applyOrgSettings(s: OrgSettings) {

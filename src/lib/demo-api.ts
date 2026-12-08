@@ -84,6 +84,7 @@ interface DemoDb {
   rolePerms?: Partial<Record<RoleCode, string[]>>
   customRoles?: DCustomRole[]
   org?: Omit<OrgSettings, 'maxDiscountPercent'>
+  stamp?: string | null
 }
 
 const STORAGE_KEY = 'ideba-os-demo-v3' // v3 : finances et relances clients (Phase 3)
@@ -1182,6 +1183,19 @@ export class DemoApi implements Api {
 
   async getOrgSettings(): Promise<OrgSettings> {
     return delay({ ...DEFAULT_ORG, ...this.db.org, maxDiscountPercent: this.db.settings.maxDiscountPercent })
+  }
+  async getCompanyStamp() {
+    return delay(this.db.stamp ?? null)
+  }
+  async saveCompanyStamp(image: string | null) {
+    this.require('settings.manage')
+    const img = image?.trim() || null
+    if (img && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) throw new BusinessError('Image invalide : PNG, JPEG ou WebP attendu')
+    if (img && img.length > 600000) throw new BusinessError('Image trop lourde (450 Ko au plus)')
+    this.db.stamp = img
+    this.logAudit(img ? 'stamp.update' : 'stamp.remove', 'org_assets', 'org', 'Cachet et signature', img ? [{ field: 'taille', old: null, new: img.length }] : [])
+    this.save()
+    return delay(undefined)
   }
   async saveOrgSettings(o: OrgSettings) {
     this.require('settings.manage')

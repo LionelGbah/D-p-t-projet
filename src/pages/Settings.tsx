@@ -1,9 +1,9 @@
-import { Lock, Plus, RefreshCw, Save } from 'lucide-react'
+import { ImageUp, Lock, Plus, RefreshCw, Save, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { conditionLabel, dateTime, money } from '../lib/format'
-import { applyOrgSettings } from '../lib/company'
+import { applyOrgSettings, COMPANY } from '../lib/company'
 import { MODULE_LABEL } from '../lib/roles'
 import type { AuditEntry, Condition, OrgSettings, RoleDetail, WarrantyRule, WarrantyRuleInput } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
@@ -25,7 +25,7 @@ export default function Settings() {
           <button key={k} onClick={() => setTab(k)} className={cx('rounded-lg px-3 py-1.5 text-sm', tab === k ? 'bg-brand-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100')}>{l}</button>
         ))}
       </div>
-      {tab === 'company' && <Company />}
+      {tab === 'company' && <div className="space-y-4"><Company /><StampCard /></div>}
       {tab === 'warranties' && <Warranties />}
       {tab === 'roles' && <Roles />}
       {tab === 'audit' && <Audit />}
@@ -72,6 +72,98 @@ function Company() {
       <ErrorBox message={err} />
       {msg && <p className="text-sm text-emerald-700">{msg}</p>}
       <div className="flex justify-end"><Button onClick={save}><Save size={16} />Enregistrer</Button></div>
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Cachet et signature : image déposée par le directeur, stockée dans la base (jamais dans le dépôt).
+const MAX_STAMP = 600000
+
+/** Redimensionne l'image (800 px de large au plus) et rend, si demandé, le fond blanc transparent. */
+async function prepareStamp(file: File, clearWhite: boolean): Promise<string> {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choisissez une image PNG, JPEG ou WebP.')
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, ko) => {
+      const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('Image illisible.')); i.src = url
+    })
+    const scale = Math.min(1, 800 / img.naturalWidth)
+    const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale)
+    const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0, w, h)
+    if (clearWhite) {
+      const d = ctx.getImageData(0, 0, w, h), px = d.data
+      for (let i = 0; i < px.length; i += 4) {
+        const lum = (px[i] + px[i + 1] + px[i + 2]) / 3
+        px[i + 3] = Math.min(px[i + 3], Math.max(0, Math.min(255, Math.round(((235 - lum) * 255) / 120))))
+      }
+      ctx.putImageData(d, 0, 0)
+    }
+    let out = canvas.toDataURL('image/png')
+    if (out.length > MAX_STAMP) out = canvas.toDataURL('image/webp', 0.9)
+    if (out.length > MAX_STAMP) throw new Error('Image trop lourde même après réduction : recadrez-la au plus près du cachet.')
+    return out
+  } finally { URL.revokeObjectURL(url) }
+}
+
+function StampCard() {
+  const api = useApi()
+  const { can } = useAuth()
+  const { data, error, reload } = useAsync(() => api.getCompanyStamp(), [api])
+  const [preview, setPreview] = useState<string | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [clearWhite, setClearWhite] = useState(true)
+  const [err, setErr] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  useEffect(() => {
+    if (!file) return
+    let live = true
+    prepareStamp(file, clearWhite).then((d) => { if (live) { setPreview(d); setErr(null) } }).catch((e) => { if (live) { setPreview(null); setErr((e as Error).message) } })
+    return () => { live = false }
+  }, [file, clearWhite])
+  const current = preview ?? data ?? null
+  const save = async (img: string | null) => {
+    setErr(null); setMsg(null)
+    try {
+      await api.saveCompanyStamp(img); COMPANY.stamp = img; setFile(null); setPreview(null); reload()
+      setMsg(img ? 'Cachet enregistré : il figure désormais sur les reçus, pro forma et bons de dépôt.' : 'Cachet retiré des documents.')
+    } catch (e) { setErr((e as Error).message) }
+  }
+  return (
+    <Card className="max-w-3xl space-y-4 p-5">
+      <div>
+        <h3 className="font-semibold text-slate-900">Cachet et signature</h3>
+        <p className="text-sm text-slate-600">Imprimés dans la zone « Cachet et signature » des reçus, des factures pro forma et des bons de dépôt SAV.
+          Une photo ou un scan du cachet signé sur papier blanc suffit : le fond blanc est rendu transparent.</p>
+      </div>
+      <ErrorBox message={error ?? err} />
+      <div className="flex min-h-32 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-[repeating-linear-gradient(45deg,#f8fafc_0_10px,#f1f5f9_10px_20px)] p-4">
+        {current ? <img src={current} alt="Cachet et signature" className="max-h-40 max-w-full object-contain" />
+          : <span className="text-sm text-slate-500">Aucun cachet : la zone reste vide pour un cachet apposé à la main.</span>}
+      </div>
+      {preview && <p className="text-xs text-amber-700">Aperçu non enregistré.</p>}
+      {can('settings.manage') && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <ImageUp size={16} />Choisir une image
+              <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => { setMsg(null); setFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={clearWhite} onChange={(e) => setClearWhite(e.target.checked)} />Rendre le fond blanc transparent
+            </label>
+          </div>
+          <div className="flex gap-2">
+            {data && !preview && <Button variant="secondary" onClick={() => save(null)}><Trash2 size={16} />Retirer</Button>}
+            {preview && <Button variant="secondary" onClick={() => { setFile(null); setPreview(null) }}>Annuler</Button>}
+            {preview && <Button onClick={() => save(preview)}><Save size={16} />Enregistrer le cachet</Button>}
+          </div>
+        </div>
+      )}
+      {msg && <p className="text-sm text-emerald-700">{msg}</p>}
+      <p className="text-xs text-slate-500">L'image est conservée dans votre base IDEBA OS, lisible par les seuls membres de l'entreprise pour imprimer les documents ; seul un compte autorisé à gérer les paramètres peut la changer. Chaque changement est tracé dans le journal d'audit.</p>
     </Card>
   )
 }

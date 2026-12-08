@@ -28,7 +28,7 @@ npx supabase link --project-ref <reference-du-projet>
 npx supabase db push
 ```
 
-Les 14 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
+Les 15 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
 
 - le schéma et les fonctions métier ;
 - la sécurité par ligne (RLS) ;
@@ -41,7 +41,7 @@ Avant chaque mise à jour de la base de production, vérifiez les migrations en 
 ./scripts/db-test.sh
 ```
 
-Ce script rejoue les 222 contrôles sur une base vierge.
+Ce script rejoue les 231 contrôles sur une base vierge.
 
 ## 3. Authentification
 
@@ -155,7 +155,7 @@ Respectez cet ordre : chaque étape s'appuie sur la précédente.
 
 | # | Où | Quoi | Qui |
 |---|---|---|---|
-| 1 | Paramètres → Entreprise | Raison sociale, téléphone, adresse, e-mail, RCCM. Ces informations sont imprimées sur les reçus et les pro forma. Vérifiez que la remise maximale est bien à **0 %**. | Directeur |
+| 1 | Paramètres → Entreprise | Raison sociale, téléphone, adresse, e-mail, RCCM. Ces informations sont imprimées sur les reçus et les pro forma. Vérifiez que la remise maximale est bien à **0 %**. Déposez ensuite l'image du **cachet et de la signature** (bloc « Cachet et signature ») : elle s'imprime sur tous les documents. | Directeur |
 | 2 | Paramètres → Garanties | Relisez les durées et le texte des conditions imprimées (iPhone neuf : Apple + 6 mois boutique). Ajoutez au besoin des règles par catégorie, par exemple Samsung ou Montres. | Directeur |
 | 3 | Paramètres → Rôles | Relisez les autorisations de chaque rôle. Décidez si le caissier peut consulter et ouvrir les dossiers SAV (`service.view`, `service.manage`). | Directeur |
 | 4 | Équipe → Inviter | Un compte par personne, avec un rôle et un taux de commission. Les comptes ne se partagent jamais. | Directeur |
@@ -179,7 +179,7 @@ Respectez cet ordre : chaque étape s'appuie sur la précédente.
 - [ ] La clé `service_role` n'apparaît que dans Supabase (vérifiez qu'aucun fichier `.env` n'est versionné avec la commande `git status`).
 - [ ] Le PITR est actif et une restauration a été testée.
 - [ ] Les Edge Functions sont déployées et les secrets Shopify enregistrés ; une commande test web a été reçue.
-- [ ] L'en-tête des reçus est correct, et un reçu test a été imprimé sur l'imprimante de la boutique.
+- [ ] L'en-tête des reçus et le cachet sont corrects, et un reçu test a été imprimé sur l'imprimante de la boutique.
 - [ ] Le stock d'ouverture a été importé et le contrôle par échantillon d'IMEI est réalisé.
 - [ ] Le solde d'ouverture de chaque compte de trésorerie est saisi.
 - [ ] La connexion internet de secours est testée sur le poste caisse.

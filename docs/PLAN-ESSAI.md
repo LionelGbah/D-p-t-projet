@@ -48,7 +48,7 @@ Le référent coche, date et signe. En cas d'échec, une ligne est ouverte dans 
 | C3 | Tenter une remise ou un prix sous le catalogue. | Refusé : seul le directeur peut le faire. | ☐ |
 | C4 | Tenter d'annuler une vente. | Refusé : réservé au directeur. | ☐ |
 | C5 | Créer un client avec sa date d'anniversaire et son consentement WhatsApp. | La fiche existe ; l'anniversaire apparaît dans Clients → Anniversaires. | ☐ |
-| C6 | Envoyer le reçu par WhatsApp et l'imprimer (modèles « Bandeau pro » et « Centré épuré »). | Le reçu tient sur une page A4 et les coordonnées de la boutique sont correctes. | ☐ |
+| C6 | Envoyer le reçu par WhatsApp et l'imprimer (modèles « Bandeau pro » et « Centré épuré »). | Le reçu tient sur une page A4 ; les coordonnées de la boutique, le cachet et la signature sont corrects et lisibles à l'impression. | ☐ |
 | C7 | Consulter les coûts d'achat ou les marges. | Invisibles pour ce profil. | ☐ |
 
 ### Responsable commercial
@@ -137,7 +137,6 @@ Consignez chaque anomalie dès qu'elle survient. Le référent la classe le soir
   - Procédure : clôturez le dossier SAV, puis enregistrez la sortie de l'appareil de remplacement par une régularisation de stock justifiée (« échange garantie SAV-… »).
   - Notez le nouvel IMEI dans le dossier.
 - **Créances antérieures au démarrage** : elles ne sont pas reprises automatiquement (voir la section 9 de la mise en service).
-- **Cachet et signature** : la zone est prévue sur les reçus et les pro forma, mais l'image du cachet n'est pas encore intégrée. Apposez le cachet à la main sur les documents imprimés.
 - **Shopify** :
   - le statut « expédiée » n'est pas encore renvoyé à Shopify ; marquez la commande comme traitée dans Shopify ;
   - les remboursements web se font dans Shopify, puis se régularisent dans IDEBA OS.

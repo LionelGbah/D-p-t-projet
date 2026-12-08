@@ -516,6 +516,12 @@ export class SupabaseApi implements Api {
     unwrap(await this.sb.rpc('save_org_settings', { p: { name: o.name, legal_name: o.legalName, phone: o.phone, email: o.email, address: o.address,
       tax_id: o.taxId, slogan: o.slogan, website: o.website, receipt_footer: o.receiptFooter, max_discount_percent: o.maxDiscountPercent } }))
   }
+  async getCompanyStamp() {
+    return (unwrap(await this.sb.rpc('get_company_stamp')) as string | null) ?? null
+  }
+  async saveCompanyStamp(image: string | null) {
+    unwrap(await this.sb.rpc('save_company_stamp', { p_image: image }))
+  }
   async listWarrantyRules(): Promise<WarrantyRule[]> {
     const rows = unwrap(await this.sb.from('warranty_rules').select('*, category:categories(name)').order('name')) as Row[]
     return rows.map((r) => ({ id: r.id, name: r.name, categoryId: r.category_id, categoryName: r.category?.name ?? null, condition: r.condition,

@@ -1,4 +1,4 @@
-import { Download, PackagePlus, Plus, Search } from 'lucide-react'
+import { Download, FileUp, PackagePlus, Plus, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
@@ -6,6 +6,8 @@ import { useApi, useAuth } from '../lib/auth'
 import { conditionLabel, date, money, serialStatusLabel } from '../lib/format'
 import type { Condition, NewProductInput, VariantStock } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
+import { ImportModal } from '../components/ImportModal'
+import { CATALOG_ALIASES, CATALOG_COLUMNS, CATALOG_TEMPLATE } from '../lib/csv'
 import { StockEntryModal } from './Stock'
 
 export function StockBadge({ v }: { v: VariantStock }) {
@@ -32,6 +34,7 @@ export default function Products() {
   const [cond, setCond] = useState('')
   const [avail, setAvail] = useState(params.get('stock') === 'alert' ? 'alert' : '')
   const [creating, setCreating] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [selected, setSelected] = useState<VariantStock | null>(null)
   const [entryFor, setEntryFor] = useState<VariantStock | null>(null)
 
@@ -55,6 +58,7 @@ export default function Products() {
       <PageHeader title="Produits" subtitle={data ? `${data.length} références · ${rows.length} affichées` : undefined}
         actions={<>
           {can('products.import') && <Button variant="secondary" onClick={exportCsv}><Download size={16} />Exporter</Button>}
+          {can('products.import') && <Button variant="secondary" onClick={() => setImporting(true)}><FileUp size={16} />Importer</Button>}
           {can('products.manage') && <Button onClick={() => setCreating(true)}><Plus size={16} />Nouveau produit</Button>}
         </>} />
 
@@ -106,6 +110,16 @@ export default function Products() {
 
       <NewProductModal open={creating} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); reload() }} />
       {selected && <ProductDetail v={selected} onClose={() => setSelected(null)} onChanged={() => { setSelected(null); reload() }} />}
+      {importing && (
+        <ImportModal title="Importer le catalogue et le stock d'ouverture" columns={CATALOG_COLUMNS} aliases={CATALOG_ALIASES} template={CATALOG_TEMPLATE} templateName="modele-catalogue-ideba.csv"
+          intro={<>
+            <p>Une ligne par référence (SKU). Colonnes : <b>categorie, nom, sku, prix_vente</b> obligatoires ; marque, stockage, couleur, etat (neuf, quasi neuf, seconde main), code_barres, prix_promo, cout, seuil_alerte, quantite, imei.</p>
+            <p className="mt-1">Appareils suivis à l'unité : listez les IMEI dans la colonne <b>imei</b>, séparés par « | » (la quantité est le nombre d'IMEI). Accessoires : renseignez <b>quantite</b>. Le coût d'achat est obligatoire dès qu'il y a du stock. Depuis Excel : « Enregistrer sous → CSV UTF-8 ».</p>
+          </>}
+          run={(rows, dry) => api.importCatalog(rows, dry)}
+          summary={(r, done) => <p className="text-sm">{done ? 'Importés' : 'Prêts à importer'} : <b>{r.products}</b> produit(s), <b>{r.variants}</b> référence(s), <b>{r.units}</b> unité(s) en stock dont <b>{r.imeis}</b> IMEI, valeur au coût <b>{money(r.costValue)}</b>.</p>}
+          onClose={() => setImporting(false)} onDone={() => { setImporting(false); reload() }} />
+      )}
       {entryFor && <StockEntryModal variant={entryFor} onClose={() => setEntryFor(null)} onDone={() => { setEntryFor(null); reload() }} />}
     </>
   )

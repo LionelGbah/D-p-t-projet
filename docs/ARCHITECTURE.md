@@ -101,10 +101,54 @@ Les rôles sont des données (`roles`, `role_permissions`) : la direction peut l
 Anti-doublons : contrainte unique `(org_id, channel, external_id)` sur `orders` et clé d'idempotence dans `integration_sync_log`.
 Les clés API Shopify restent dans les secrets des Edge Functions, jamais dans le navigateur.
 
-## 6. Prochaines étapes techniques
+Mise en œuvre :
+- `shopify-webhook` (déployée avec `--no-verify-jwt`) vérifie la signature HMAC SHA-256 (`SHOPIFY_WEBHOOK_SECRET`), ne traite que `orders/create` et appelle `ingest_external_order` avec la clé service_role (`IDEBA_ORG_ID`). Le SKU Shopify est associé à la variante IDEBA ; un SKU inconnu laisse la ligne « à associer » et bloque la confirmation. Un renvoi du même webhook est ignoré.
+- `shopify-sync` (JWT avec `settings.manage`) lit `online_availability` (disponible − réservé) et publie les quantités par `inventorySetQuantities` (`SHOPIFY_SHOP`, `SHOPIFY_ADMIN_TOKEN`, `SHOPIFY_LOCATION_ID`). Chaque passage est tracé dans `integration_sync_log`.
 
-1. Edge Function `invite-employee` (clé `service_role` côté serveur) pour créer les comptes des employés depuis l'application.
-2. Écrans Achats & fournisseurs (Phase 2) : les fonctions `receive_purchase` et `pay_supplier` existent déjà.
-3. Écrans Finances (Phase 3) : `record_expense`, `transfer_funds` et `cancel_expense` existent déjà.
-4. Import Excel/CSV du catalogue.
-5. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17).
+Circuit d'une commande (RPC uniquement, écritures directes révoquées) : `create_order` → `confirm_order` (réserve le stock et les IMEI) → `update_order_status` (préparation, puis départ avec livreur ; échec = retour en préparation avec motif) → `deliver_order` (libère les réservations, crée la vente via `create_sale` avec frais de livraison, crée la fiche client si besoin) ; `cancel_order` (motif, libère tout). L'historique `order_status_history` n'est pas modifiable.
+
+## 6. Achats (Phase 2)
+
+- Une commande (`create_purchase`) n'a aucun effet sur le stock ; seule la réception (`receive_purchase`) crée les mouvements, les IMEI et met à jour le coût moyen pondéré.
+- Les frais (transport, autres) sont répartis au prorata de la valeur des lignes : coût de revient = prix unitaire + part des frais.
+- Une fois une réception faite, les frais et les lignes reçues sont verrouillés (déclencheurs) ; `amount_paid` et `qty_received` ne sont modifiables que par les fonctions.
+- Annulation (`cancel_purchase`) possible seulement si rien n'a été reçu ni payé.
+- Les comptes des employés sont créés par l'Edge Function `invite-employee`, qui vérifie `employees.manage` avec le jeton de l'appelant ; attribuer le rôle Administrateur exige en plus `settings.roles`.
+
+## 7. Finances et CRM (Phase 3)
+
+- `finance_report(from, to)` : compte de résultat simplifié. Marge brute = CA − livraisons refacturées − coût réel ; résultat opérationnel = marge − charges d'exploitation ; résultat net estimé = + autres revenus. Les dépenses de catégorie « Approvisionnement » (`is_cogs`) sont du stock : affichées à part, hors résultat.
+- Caisse et mobile money ne peuvent jamais devenir négatifs (`assert_account_funds`, appelé par dépenses et paiements fournisseurs) ; la banque peut être à découvert. Un compte désactivé (seulement s'il est vide) refuse toute opération (déclencheur sur `account_transactions`).
+- Comptage de caisse : `adjust_account_balance` enregistre l'écart constaté (motif obligatoire, journal d'audit).
+- Créances : échéance par défaut à 30 jours si aucune n'est fixée à la vente ; tranches 0-30 / 31-60 / 61-90 / 90+ jours.
+- Justificatifs : stockage privé `justificatifs/<org_id>/…`, lien signé de 5 minutes.
+- Anniversaires (`upcoming_birthdays`) et relances (`customer_followups`, ajout seul) : une offre commerciale exige l'accord du client (`marketing_opt_in`) ; une relance est « convertie » si le client achète dans les 30 jours. L'offre d'anniversaire est un cadeau paramétrable par la direction, jamais une remise.
+
+## 8. SAV et historique des appareils (Phase 4)
+
+- Écritures uniquement via `create_service_ticket`, `update_service_ticket`, `deliver_service_ticket` (insert/update directs révoqués) ; chaque étape ajoute une ligne non modifiable dans `service_ticket_events`.
+- Circuit : déposé → diagnostic → (attente pièce ⇄ réparation) → prêt → restitué ; refus de prise en charge possible avec motif. Un dossier restitué est clos.
+- La garantie est déterminée par l'IMEI (`active_warranty`) ; l'exclure exige un motif, l'accorder sans garantie valide est réservé au directeur (`sales.discount.override`). Sous garantie, aucun montant ne peut être facturé (contrainte `service_tickets_warranty_free_chk`).
+- Un appareil déposé passe au statut `in_service` (un seul dossier ouvert à la fois) et reprend son statut à la restitution. Seuls les appareils vendus relèvent du SAV ; les appareils externes sont acceptés avec description et coordonnées.
+- Restitution : paiement intégral obligatoire (pas de crédit SAV, permission `payments.collect`), enregistré en « autre revenu » (`other_incomes`) et en trésorerie : il apparaît donc dans le résultat net du rapport financier. Le coût des pièces est une information interne ; les achats de pièces restent des dépenses.
+- `device_history(serial)` : mouvements de stock (réception, vente au client, annulation…), garanties et étapes SAV (ces dernières seulement avec `service.view`).
+
+## 9. Équipe, rapports et paramètres (Phase 6)
+
+- Objectifs : `save_sales_target` (un objectif par employé et par mois, CA / articles / marge ; tout vide = suppression). Écriture directe révoquée, chaque changement audité.
+- `team_performance(from, to)` : ventes, articles, CA articles par vendeur et objectifs du ou des mois couverts ; marge et commission seulement avec `employees.manage` (commission = taux × marge des articles, décision DG).
+- Rapports : `sales_report` (jour, article, catégorie, vendeur, canal ; marges seulement avec `reports.finance`), `stock_report` (valeur de vente, valeur au coût avec `products.cost.view`, vendu 90 j, dernière vente, ancienneté de la plus vieille unité ; « dormant » = rien vendu depuis 60 jours), `service_report`. Exports CSV (séparateur `;`, BOM UTF-8 pour Excel) avec `reports.export`, impression PDF par le navigateur.
+- Paramètres : `get_org_settings` (lisible par tous pour les reçus) / `save_org_settings` (`settings.manage`, remise maximale bornée 0–100 %, décision DG = 0 %).
+- Garanties : `save_warranty_rule` (`settings.warranties`, durée 0–60 mois) ; les garanties déjà délivrées ne changent pas.
+- Rôles : `list_roles_permissions`, `set_role_permissions` (`settings.roles`, rôle `admin` intouchable), `create_role` (copie possible) ; `update_employee` refuse de retirer le dernier administrateur actif. Les nouveaux droits s'appliquent à la connexion suivante.
+- Audit : `list_audit` (`audit.view`) restitue auteur, élément et différences champ par champ des déclencheurs `tg_audit` et des actions métier (`sale.cancel`, `role.permissions`…). `list_sync_log` expose le journal Shopify ; le bouton « Publier les stocks » appelle l'Edge Function `shopify-sync`.
+
+## 10. Prochaines étapes techniques
+
+1. ~~Échange d'appareil sous garantie~~ : livré (`exchange_service_device`, autorisation `service.exchange` réservée au directeur par défaut, garantie transférée, coût au compte de résultat).
+2. Tester l'Edge Function `invite-employee` sur le projet Supabase réel (e-mail d'invitation, annulation si l'insertion échoue).
+3. ~~Import CSV du catalogue~~ : livré (`import_catalog`, `import_customers`, vérification sans écriture puis import tout ou rien).
+4. Sauvegardes : activer le PITR Supabase et tester une restauration (scénario 17) — voir `docs/MISE-EN-SERVICE.md`.
+5. Shopify : renvoyer le statut « expédiée » à Shopify et gérer les remboursements web.
+6. ~~Image du cachet et de la signature~~ : livré (table `org_assets`, `save_company_stamp`, déposé dans Paramètres → Entreprise, jamais versionné).
+7. Mode hors ligne avec file d'attente des ventes.

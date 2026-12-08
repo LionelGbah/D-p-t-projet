@@ -136,7 +136,7 @@ function AdjustModal({ variants, onClose, onDone }: { variants: VariantStock[]; 
     try { await api.adjustStock(v.variantId, kind === 'in' ? n : -n, reason, kind === 'damaged' ? 'damaged' : 'adjustment', serialId || undefined); onDone() }
     catch (err) { setError((err as Error).message) }
   }
-  const eligible = (serials.data ?? []).filter((s) => (kind === 'in' ? s.status !== 'available' && s.status !== 'sold' : s.status === 'available'))
+  const eligible = (serials.data ?? []).filter((s) => (kind === 'in' ? s.status === 'returned' || s.status === 'damaged' : s.status === 'available'))
 
   return (
     <Modal open onClose={onClose} title="Régularisation de stock">

@@ -2,7 +2,8 @@ import { AlertTriangle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Card, cx, ErrorBox, Input, PageHeader, Spinner, StatTile } from '../components/ui'
+import { axis, ChartCard, ChartTooltip, HBars } from '../components/charts'
+import { cx, ErrorBox, Input, PageHeader, Spinner, StatTile } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
 import { money, moneyShort, num, paymentLabel } from '../lib/format'
 import { useAsync } from '../lib/useAsync'
@@ -20,45 +21,6 @@ function range(p: Period, from: string, to: string): [Date, Date] {
   return [start, end]
 }
 
-const axis = { fontSize: 11, fill: 'var(--text-secondary)' }
-
-function ChartTooltip({ active, payload, label, fmt }: { active?: boolean; payload?: { value: number; name: string }[]; label?: string; fmt: (l: string) => string }) {
-  if (!active || !payload?.length) return null
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs shadow-lg">
-      <div className="mb-1 text-slate-500">{fmt(String(label))}</div>
-      {payload.map((p) => <div key={p.name} className="tabular font-semibold text-ink">{money(p.value)}</div>)}
-    </div>
-  )
-}
-
-function ChartCard({ title, subtitle, children, className }: { title: string; subtitle?: string; children: React.ReactNode; className?: string }) {
-  return (
-    <Card className={cx('viz-root p-5', className)}>
-      <div className="mb-4"><h2 className="text-sm font-semibold">{title}</h2>{subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}</div>
-      {children}
-    </Card>
-  )
-}
-
-/** Barres horizontales simples (catégories, moyens de paiement) : un seul ton, libellés directs. */
-function HBars({ rows }: { rows: { label: string; value: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.value))
-  if (!rows.length) return <p className="py-8 text-center text-sm text-slate-400">Aucune donnée sur la période</p>
-  return (
-    <ul className="space-y-3">
-      {rows.map((r) => (
-        <li key={r.label} className="group" title={`${r.label} : ${money(r.value)}`}>
-          <div className="mb-1 flex justify-between text-xs"><span className="text-slate-700">{r.label}</span><span className="tabular font-medium text-ink">{money(r.value)}</span></div>
-          <div className="h-2 rounded-full bg-slate-100">
-            <div className="h-2 rounded-r-[4px] rounded-l-full transition-[filter] group-hover:brightness-90" style={{ width: `${(r.value / max) * 100}%`, background: 'var(--series-1)' }} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
 export default function Dashboard() {
   const api = useApi()
   const { session, can } = useAuth()
@@ -70,6 +32,8 @@ export default function Dashboard() {
   const [start, end] = useMemo(() => range(period, from, to), [period, from, to])
 
   const { data, error, loading } = useAsync(() => api.dashboard(start, end), [api, start.getTime(), end.getTime()])
+  const sav = useAsync(() => (can('service.view') ? api.listServiceTickets() : Promise.resolve(null)), [api])
+  const orders = useAsync(() => (can('orders.view') ? api.listOrders() : Promise.resolve(null)), [api])
   const year = useAsync(() => { const s = new Date(); s.setMonth(s.getMonth() - 11, 1); s.setHours(0, 0, 0, 0); const e = new Date(); e.setDate(e.getDate() + 1); return api.dashboard(s, e) }, [api])
 
   // Série journalière continue : les jours sans vente valent 0 (pas de trou dans la courbe)
@@ -128,6 +92,19 @@ export default function Dashboard() {
             {fin && <StatTile label="Dettes fournisseurs" value={money(data.payables)} />}
             <StatTile label="Produits disponibles" value={num(data.availableProducts)} hint="Références en stock" />
             <StatTile label="Stock faible / rupture" value={`${data.lowStock} / ${data.outOfStock}`} tone={data.outOfStock ? 'bad' : data.lowStock ? 'warn' : undefined} />
+            {sav.data && (
+              <Link to="/garanties" className="rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <StatTile label="SAV en cours" value={num(sav.data.filter((t) => t.status !== 'returned' && t.status !== 'closed').length)}
+                  hint={`${sav.data.filter((t) => t.status === 'ready').length} prêt(s) à restituer`} tone={sav.data.some((t) => t.status === 'ready') ? 'warn' : undefined} />
+              </Link>
+            )}
+            {orders.data && (
+              <Link to="/commandes" className="rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <StatTile label="Commandes à traiter" value={num(orders.data.filter((o) => o.status !== 'delivered' && o.status !== 'cancelled').length)}
+                  hint={`${orders.data.filter((o) => o.status === 'new').length} nouvelle(s) · ${orders.data.filter((o) => o.status === 'out_for_delivery').length} en livraison`}
+                  tone={orders.data.some((o) => o.status === 'new') ? 'warn' : undefined} />
+              </Link>
+            )}
           </div>
 
           {(data.lowStock > 0 || data.outOfStock > 0) && (

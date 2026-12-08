@@ -80,7 +80,8 @@ function Company() {
 // Cachet et signature : image déposée par le directeur, stockée dans la base (jamais dans le dépôt).
 const MAX_STAMP = 600000
 
-/** Redimensionne l'image (800 px de large au plus) et rend, si demandé, le fond blanc transparent. */
+/** Redimensionne l'image (1 400 px de large au plus, net à l'impression) et rend, si demandé, le fond blanc transparent
+ *  en renforçant l'encre pour qu'elle reste lisible. */
 async function prepareStamp(file: File, clearWhite: boolean): Promise<string> {
   if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('Choisissez une image PNG, JPEG ou WebP.')
   const url = URL.createObjectURL(file)
@@ -88,7 +89,7 @@ async function prepareStamp(file: File, clearWhite: boolean): Promise<string> {
     const img = await new Promise<HTMLImageElement>((ok, ko) => {
       const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('Image illisible.')); i.src = url
     })
-    const scale = Math.min(1, 800 / img.naturalWidth)
+    const scale = Math.min(1, 1400 / img.naturalWidth)
     const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale)
     const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
     const ctx = canvas.getContext('2d')!
@@ -97,12 +98,30 @@ async function prepareStamp(file: File, clearWhite: boolean): Promise<string> {
       const d = ctx.getImageData(0, 0, w, h), px = d.data
       for (let i = 0; i < px.length; i += 4) {
         const lum = (px[i] + px[i + 1] + px[i + 2]) / 3
-        px[i + 3] = Math.min(px[i + 3], Math.max(0, Math.min(255, Math.round(((235 - lum) * 255) / 120))))
+        // Fond clair → transparent ; encre pleinement opaque dès qu'elle est franche
+        px[i + 3] = Math.min(px[i + 3], Math.max(0, Math.min(255, Math.round(((232 - lum) * 255) / 70))))
+        // Encre assombrie de 25 % pour un trait net à l'impression
+        px[i] = Math.round(px[i] * 0.75); px[i + 1] = Math.round(px[i + 1] * 0.75); px[i + 2] = Math.round(px[i + 2] * 0.8)
       }
       ctx.putImageData(d, 0, 0)
     }
-    let out = canvas.toDataURL('image/png')
-    if (out.length > MAX_STAMP) out = canvas.toDataURL('image/webp', 0.9)
+    // Recadrage automatique sur l'encre : le cachet occupe toute la zone imprimée
+    let src: HTMLCanvasElement = canvas
+    if (clearWhite) {
+      const px = ctx.getImageData(0, 0, w, h).data
+      let x0 = w, y0 = h, x1 = -1, y1 = -1
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        if (px[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
+      }
+      if (x1 < 0) throw new Error("Aucun cachet détecté sur l'image : le fond doit être blanc et l'encre foncée.")
+      const m = 6, cw = x1 - x0 + 1 + 2 * m, ch = y1 - y0 + 1 + 2 * m
+      if (cw < w || ch < h) {
+        src = document.createElement('canvas'); src.width = cw; src.height = ch
+        src.getContext('2d')!.drawImage(canvas, x0, y0, x1 - x0 + 1, y1 - y0 + 1, m, m, x1 - x0 + 1, y1 - y0 + 1)
+      }
+    }
+    let out = src.toDataURL('image/png')
+    if (out.length > MAX_STAMP) out = src.toDataURL('image/webp', 0.92)
     if (out.length > MAX_STAMP) throw new Error('Image trop lourde même après réduction : recadrez-la au plus près du cachet.')
     return out
   } finally { URL.revokeObjectURL(url) }

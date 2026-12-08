@@ -161,8 +161,8 @@ function Stamp({ width, bottom }: { width: number; bottom: number }) {
   if (!COMPANY.stamp) return null
   return (
     <img src={COMPANY.stamp} alt="Cachet et signature" draggable={false}
-      style={{ position: 'absolute', left: '50%', bottom, transform: 'translateX(-50%) rotate(-3deg)', width, maxHeight: width * 0.55,
-        objectFit: 'contain', opacity: 0.92, mixBlendMode: 'multiply', pointerEvents: 'none' }} />
+      style={{ position: 'absolute', right: 0, bottom, width, maxWidth: 'none', maxHeight: width * 0.45,
+        objectFit: 'contain', objectPosition: 'right bottom', pointerEvents: 'none' }} />
   )
 }
 
@@ -183,8 +183,8 @@ export function BandFooter({ clientSignature }: { clientSignature?: boolean }) {
           </div>
         )}
         <div style={{ width: clientSignature ? 190 : 230, textAlign: 'center', position: 'relative' }}>
-          <div style={{ height: clientSignature ? 56 : 70 }} />
-          <Stamp width={clientSignature ? 240 : 270} bottom={clientSignature ? 42 : 40} />
+          <div style={{ height: COMPANY.stamp ? (clientSignature ? 118 : 150) : clientSignature ? 56 : 70 }} />
+          <Stamp width={clientSignature ? 270 : 340} bottom={clientSignature ? 54 : 60} />
           <div style={{ borderTop: `1.5px solid ${NAVY}`, paddingTop: 8, fontSize: 16, fontWeight: 700, color: NAVY }}>Cachet et signature</div>
           <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>{COMPANY.name}</div>
         </div>
@@ -333,13 +333,13 @@ function Epure({ d }: { d: DocModel }) {
         {d.conditions.map((c) => <p key={c} style={{ fontSize: 14, color: GREY, margin: 0 }}>{c}</p>)}
         {d.extra && <p style={{ fontSize: 12.5, color: GREY, margin: '6px 0 0' }}>{d.extra}</p>}
       </div>
-      <div style={{ padding: COMPANY.stamp ? '96px 51px 0' : '36px 51px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div style={{ padding: COMPANY.stamp ? '160px 51px 0' : '36px 51px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <div style={{ fontSize: 16.5, fontWeight: 700, color: NAVY }}>Signature du client</div>
           <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>Lu et approuvé</div>
         </div>
         <div style={{ position: 'relative', textAlign: 'center' }}>
-          <Stamp width={280} bottom={30} />
+          <Stamp width={340} bottom={30} />
           <div style={{ fontSize: 16.5, fontWeight: 700, color: NAVY, position: 'relative' }}>Cachet et signature {COMPANY.name}</div>
         </div>
       </div>

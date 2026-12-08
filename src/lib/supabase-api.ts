@@ -313,7 +313,7 @@ export class SupabaseApi implements Api {
     const n = (k: string) => Number(d[k] ?? 0)
     return {
       revenue: n('revenue'), salesCount: n('sales_count'), deliveryFees: n('delivery_fees'), cogs: n('cogs'), grossMargin: n('gross_margin'),
-      operatingExpenses: n('operating_expenses'), supplyExpenses: n('supply_expenses'), otherIncome: n('other_income'),
+      operatingExpenses: n('operating_expenses'), supplyExpenses: n('supply_expenses'), otherIncome: n('other_income'), warrantyExchangeCost: n('warranty_exchange_cost'),
       operatingResult: n('operating_result'), netResult: n('net_result'), collected: n('collected'), disbursed: n('disbursed'),
       cashAvailable: n('cash_available'), stockValue: n('stock_value'), receivables: n('receivables'), receivablesOverdue: n('receivables_overdue'), payables: n('payables'),
       expensesByCategory: (d.expenses_by_category as Row[]).map((x) => ({ category: x.category, isCogs: x.is_cogs, amount: Number(x.amount) })),
@@ -600,7 +600,13 @@ export class SupabaseApi implements Api {
       underWarranty: r.under_warranty, warrantyNumber: r.warranty_number, warrantyExpiresAt: r.warranty_expires_at, warrantyNote: r.warranty_note,
       estimate: Number(r.estimate), cost: r.cost == null ? null : Number(r.cost), priceCharged: Number(r.price_charged),
       amountPaid: Number(r.amount_paid), paymentMethod: r.payment_method, contactName: r.contact_name, contactPhone: r.contact_phone,
-      receivedAt: r.received_at, returnedAt: r.returned_at, updatedAt: r.updated_at, assignedToName: r.assigned_to_name, createdByName: r.created_by_name }
+      receivedAt: r.received_at, returnedAt: r.returned_at, updatedAt: r.updated_at, assignedToName: r.assigned_to_name, createdByName: r.created_by_name,
+      variantId: r.variant_id ?? null, replacementSerialId: r.replacement_serial_id ?? null, replacementImei: r.replacement_imei ?? null, replacementName: r.replacement_name ?? null,
+      exchangedAt: r.exchanged_at ?? null }
+  }
+  async exchangeServiceDevice(ticketId: string, replacementSerialId: string, note: string) {
+    const r = unwrap(await this.sb.rpc('exchange_service_device', { p_ticket_id: ticketId, p_replacement_serial_id: replacementSerialId, p_note: note })) as Row
+    return { warrantyNumber: r.warranty_number ?? null, cost: Number(r.cost) }
   }
 
   async listServiceTickets(): Promise<ServiceTicket[]> {

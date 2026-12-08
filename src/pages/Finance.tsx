@@ -70,7 +70,7 @@ function Overview() {
   const exportCsv = () => r && downloadCsv(`compte-de-resultat-${period}.csv`, [
     ['Poste', 'Montant (FCFA)'], ["Chiffre d'affaires", r.revenue], ['Frais de livraison refacturés', r.deliveryFees],
     ['Coût des marchandises vendues', r.cogs], ['Marge brute', r.grossMargin], ["Charges d'exploitation", r.operatingExpenses],
-    ['Résultat opérationnel estimé', r.operatingResult], ['Autres revenus', r.otherIncome], ['Résultat net estimé', r.netResult],
+    ['Résultat opérationnel estimé', r.operatingResult], ['Autres revenus', r.otherIncome], ['Échanges sous garantie', -r.warrantyExchangeCost], ['Résultat net estimé', r.netResult],
     ['Approvisionnement payé en dépense', r.supplyExpenses], ['Encaissements', r.collected], ['Décaissements', r.disbursed],
     ['Trésorerie disponible', r.cashAvailable], ['Valeur du stock', r.stockValue], ['Créances clients', r.receivables], ['Dettes fournisseurs', r.payables],
     [], ['Charges par catégorie'], ...r.expensesByCategory.map((c) => [c.category, c.amount])])
@@ -100,6 +100,7 @@ function Overview() {
                 <PlRow label="Charges d'exploitation" value={-r.operatingExpenses} hint="Loyer, salaires, transport…" />
                 <PlRow label="Résultat opérationnel estimé" value={r.operatingResult} hint={pct(r.operatingResult)} total />
                 <PlRow label="Autres revenus" value={r.otherIncome} hint="Prestations, hors ventes" />
+                {r.warrantyExchangeCost > 0 && <PlRow label="Échanges sous garantie" value={-r.warrantyExchangeCost} hint="Appareils remplacés, au coût" />}
                 <PlRow label="Résultat net estimé" value={r.netResult} hint="Avant impôts" total strong />
               </dl>
               {r.supplyExpenses > 0 && (

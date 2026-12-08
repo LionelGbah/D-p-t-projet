@@ -44,6 +44,15 @@ export function ServiceSlip({ t }: { t: ServiceTicket }) {
           <span><span style={{ color: GREY }}>État à la réception : </span>{t.deviceCondition ?? 'non précisé'}</span>
         </div>
       </div>
+      {t.replacementSerialId && (
+        <div style={{ margin: '12px 51px 0', padding: '12px 22px', borderRadius: 22, border: '1.5px solid #9fd8b8', background: '#eaf7f0' }}>
+          <div style={{ fontSize: 13, fontWeight: 700, color: '#0f7a43', letterSpacing: 0.5 }}>APPAREIL REMIS EN ÉCHANGE SOUS GARANTIE</div>
+          <div style={{ fontSize: 18, fontWeight: 700, marginTop: 4 }}>{t.replacementName}</div>
+          <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>
+            {[t.replacementImei && `IMEI : ${t.replacementImei}`, t.warrantyNumber && `Garantie ${t.warrantyNumber}${t.warrantyExpiresAt ? ` jusqu'au ${new Date(t.warrantyExpiresAt).toLocaleDateString('fr-FR')}` : ''}`].filter(Boolean).join('   ·   ')}
+          </div>
+        </div>
+      )}
 
       <div style={{ padding: '6px 51px 0' }}>
         <Block title="Panne déclarée">{t.issue}</Block>

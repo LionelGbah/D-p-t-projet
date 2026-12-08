@@ -292,6 +292,8 @@ export interface FinanceReport {
   operatingExpenses: number
   supplyExpenses: number
   otherIncome: number
+  /** Appareils donnés en échange sous garantie, au coût */
+  warrantyExchangeCost: number
   operatingResult: number
   netResult: number
   collected: number
@@ -471,6 +473,13 @@ export interface ServiceTicket {
   updatedAt: string
   assignedToName: string | null
   createdByName: string | null
+  /** Échange sous garantie : appareil remis au client à la place de l'appareil déposé */
+  /** Variante de l'appareil déposé (pour proposer un remplacement identique) */
+  variantId: string | null
+  replacementSerialId: string | null
+  replacementImei: string | null
+  replacementName: string | null
+  exchangedAt: string | null
 }
 export interface ServiceTicketEvent { status: TicketStatus; note: string | null; createdAt: string; createdByName: string | null }
 export interface ServiceTicketDetail extends ServiceTicket { events: ServiceTicketEvent[] }

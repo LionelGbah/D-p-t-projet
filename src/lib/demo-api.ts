@@ -26,11 +26,11 @@ import { money } from './format'
 interface DProduct { id: string; name: string; brand: string; categoryId: string; isSerialized: boolean; warrantyMonths: number | null; description?: string }
 interface DVariant { id: string; productId: string; sku: string; barcode: string | null; storage: string | null; color: string | null; condition: Condition; salePrice: number; promoPrice: number | null; costPrice: number; alertThreshold: number }
 interface DSerial { id: string; variantId: string; imei1: string | null; imei2: string | null; serialNumber: string | null; condition: Condition; unitCost: number; status: SerialStatus; receivedAt: string; supplierId?: string | null }
-interface DMovement { id: string; occurredAt: string; variantId: string; serialId: string | null; type: MovementType; quantity: number; unitCost: number | null; reason: string | null; reference: string | null; userId: string }
+interface DMovement { id: string; occurredAt: string; variantId: string; serialId: string | null; type: MovementType; quantity: number; unitCost: number | null; reason: string | null; reference: string | null; userId: string; source?: string }
 interface DSaleItem { id: string; variantId: string; serialId: string | null; description: string; quantity: number; unitPrice: number; discount: number; unitCost: number }
 interface DPayment { id: string; saleId: string | null; purchaseId?: string | null; method: PaymentMethod; accountId: string; amount: number; paidAt: string }
 interface DSale { id: string; reference: string; soldAt: string; dueDate?: string | null; customerId: string | null; channel: SalesChannel; status: 'confirmed' | 'cancelled'; sellerId: string; subtotal: number; discountTotal: number; deliveryFee: number; total: number; cogs: number; amountPaid: number; items: DSaleItem[]; cancellationReason: string | null }
-interface DWarranty { id: string; number: string; saleId: string; saleItemId: string; serialId: string | null; customerId: string | null; type: string; startsAt: string; expiresAt: string; conditions: string | null; status: string }
+interface DWarranty { id: string; number: string; saleId: string; saleItemId: string; serialId: string | null; customerId: string | null; type: string; startsAt: string; expiresAt: string; conditions: string | null; status: string; voidReason?: string }
 interface DAccountTx { id: string; accountId: string; amount: number; occurredAt: string; kind: AccountTxKind | string; description?: string | null; reference?: string | null }
 interface DExpense { id: string; reference: string; amount: number; date: string; categoryId: string; categoryIsCogs: boolean; description: string;
   method: PaymentMethod; accountId: string; receipt: string | null; status: 'recorded' | 'cancelled'; cancellationReason: string | null; createdAt: string }
@@ -41,7 +41,8 @@ interface DTarget { employeeId: string; month: string; revenueTarget: number | n
 interface DAudit { id: number; createdAt: string; action: string; tableName: string; recordId: string | null; actor: string; label: string | null; changes: { field: string; old: unknown; new: unknown }[] }
 interface DCustomRole { id: string; name: string; permissions: string[] }
 
-interface DTicket extends Omit<ServiceTicket, 'imei' | 'serialNumber' | 'deviceName' | 'saleReference' | 'warrantyNumber' | 'warrantyExpiresAt' | 'assignedToName' | 'createdByName'> {
+interface DTicket extends Omit<ServiceTicket, 'imei' | 'serialNumber' | 'deviceName' | 'saleReference' | 'warrantyNumber' | 'warrantyExpiresAt' | 'assignedToName' | 'createdByName' | 'replacementSerialId' | 'replacementImei' | 'replacementName' | 'exchangedAt' | 'variantId'> {
+  replacementSerialId?: string | null; exchangedAt?: string | null
   deviceDescription: string | null; warrantyId: string | null; createdBy: string; serialPrevStatus: SerialStatus | null
   events: (Omit<ServiceTicketEvent, 'createdByName'> & { createdBy: string })[]
 }
@@ -479,6 +480,8 @@ export class DemoApi implements Api {
     const operatingExpenses = sum(exp.filter((e) => !e.categoryIsCogs).map((e) => e.amount))
     const supplyExpenses = sum(exp.filter((e) => e.categoryIsCogs).map((e) => e.amount))
     const otherIncome = sum(this.db.otherIncomes.filter((o) => o.receivedAt >= f && o.receivedAt < t).map((o) => o.amount))
+    const warrantyExchangeCost = sum(this.db.movements.filter((m) => m.source === 'service_tickets' && m.type === 'adjustment_out' && m.occurredAt >= f && m.occurredAt < t)
+      .map((m) => -m.quantity * (m.unitCost ?? 0)))
     const today = localDay(new Date())
     const open = this.db.sales.filter((s) => s.status === 'confirmed' && s.total > s.amountPaid)
     const dueOf = (s: DSale) => s.dueDate ?? localDay(new Date(new Date(s.soldAt).getTime() + 30 * 86_400_000))
@@ -498,8 +501,8 @@ export class DemoApi implements Api {
         operatingExpenses: sum(this.db.expenses.filter((e) => e.status === 'recorded' && !e.categoryIsCogs && e.date >= localDay(m0) && e.date < localDay(m1)).map((e) => e.amount)) }
     })
     return delay({
-      revenue, salesCount: sales.length, deliveryFees, cogs, grossMargin, operatingExpenses, supplyExpenses, otherIncome,
-      operatingResult: grossMargin - operatingExpenses, netResult: grossMargin - operatingExpenses + otherIncome,
+      revenue, salesCount: sales.length, deliveryFees, cogs, grossMargin, operatingExpenses, supplyExpenses, otherIncome, warrantyExchangeCost,
+      operatingResult: grossMargin - operatingExpenses, netResult: grossMargin - operatingExpenses + otherIncome - warrantyExchangeCost,
       collected: sum(this.db.payments.filter((p) => p.saleId && p.paidAt >= f && p.paidAt < t).map((p) => p.amount)),
       disbursed: -sum(this.db.accountTx.filter((x) => ['purchase_payment', 'supplier_refund', 'expense', 'expense_reversal'].includes(x.kind)
         && x.occurredAt >= f && x.occurredAt < t).map((x) => x.amount)),
@@ -1443,8 +1446,13 @@ export class DemoApi implements Api {
     const p = v ? this.db.products.find((x) => x.id === v.productId) : null
     const w = t.warrantyId ? this.db.warranties.find((x) => x.id === t.warrantyId) : null
     const sale = serial ? this.db.sales.find((x) => x.status === 'confirmed' && x.items.some((i) => i.serialId === serial.id)) : null
-    const { events: _e, deviceDescription, warrantyId: _w, createdBy, serialPrevStatus: _s, ...rest } = t // eslint-disable-line @typescript-eslint/no-unused-vars
-    return { ...rest, cost: this.can('finance.view') || this.can('service.manage') ? t.cost : null,
+    const { events: _e, deviceDescription, warrantyId: _w, createdBy, serialPrevStatus: _s, replacementSerialId, exchangedAt, ...rest } = t // eslint-disable-line @typescript-eslint/no-unused-vars
+    const rs = replacementSerialId ? this.db.serials.find((x) => x.id === replacementSerialId) : null
+    const rv = rs ? this.db.variants.find((x) => x.id === rs.variantId) : null
+    const rp = rv ? this.db.products.find((x) => x.id === rv.productId) : null
+    return { ...rest, variantId: serial?.variantId ?? null, replacementSerialId: replacementSerialId ?? null, exchangedAt: exchangedAt ?? null,
+      replacementImei: rs ? rs.imei1 ?? rs.serialNumber : null, replacementName: rv ? [rp?.name, rv.storage, rv.color].filter(Boolean).join(' ') : null,
+      cost: this.can('finance.view') || this.can('service.manage') ? t.cost : null,
       imei: serial?.imei1 ?? null, serialNumber: serial?.serialNumber ?? null,
       deviceName: deviceDescription ?? [p?.name, v?.storage, v?.color].filter(Boolean).join(' '),
       saleReference: sale?.reference ?? null, warrantyNumber: w?.number ?? null, warrantyExpiresAt: w?.expiresAt ?? null,
@@ -1504,6 +1512,7 @@ export class DemoApi implements Api {
     const t = this.db.tickets.find((x) => x.id === id)
     if (!t) throw new BusinessError('Dossier SAV introuvable')
     if (t.status === 'returned' || t.status === 'closed') throw new BusinessError("Dossier clos : l'appareil a été restitué")
+    if (t.replacementSerialId && i.status && i.status !== 'ready') throw new BusinessError("Appareil déjà échangé : le dossier ne peut plus qu'être restitué au client")
     const note = i.note?.trim() || null
     if (i.status && i.status !== t.status) {
       const allowed: Partial<Record<TicketStatus, TicketStatus[]>> = {
@@ -1540,6 +1549,54 @@ export class DemoApi implements Api {
     t.events.push({ status: t.status, note: parts.join(' — ') || null, createdAt: when, createdBy: by })
     if (!at) this.save()
     await delay(null)
+  }
+
+  async exchangeServiceDevice(ticketId: string, replacementSerialId: string, note: string) {
+    this.require('service.manage'); this.require('service.exchange')
+    if (!note.trim()) throw new BusinessError("Motif obligatoire : pourquoi l'appareil n'est pas réparable")
+    const t = this.db.tickets.find((x) => x.id === ticketId)
+    if (!t) throw new BusinessError('Dossier SAV introuvable')
+    if (t.replacementSerialId) throw new BusinessError('Cet appareil a déjà été échangé')
+    if (!['diagnosing', 'waiting_parts', 'in_repair'].includes(t.status)) throw new BusinessError('Échange possible uniquement pendant le diagnostic ou la réparation')
+    if (!t.underWarranty) throw new BusinessError('Échange réservé aux appareils pris en charge sous garantie')
+    const old = t.serialNumberId ? this.db.serials.find((x) => x.id === t.serialNumberId) : null
+    if (!old) throw new BusinessError('Seul un appareil vendu par la boutique (IMEI connu) peut être échangé')
+    const nw = this.db.serials.find((x) => x.id === replacementSerialId)
+    if (!nw) throw new BusinessError('Appareil de remplacement introuvable')
+    if (nw.id === old.id) throw new BusinessError('Choisissez un autre appareil')
+    if (nw.status !== 'available') throw new BusinessError("L'appareil de remplacement doit être disponible en stock (ni vendu, ni réservé)")
+    if (nw.variantId !== old.variantId && !this.can('sales.discount.override')) throw new BusinessError('Remplacement par un modèle différent : réservé au directeur')
+    const nv = this.db.variants.find((x) => x.id === nw.variantId)!
+    const np = this.db.products.find((x) => x.id === nv.productId)!
+    const newName = [np.name, nv.storage, nv.color].filter(Boolean).join(' ')
+    const oldId = old.imei1 ?? old.serialNumber, newId = nw.imei1 ?? nw.serialNumber
+    const cost = nv.costPrice
+    const when = new Date().toISOString()
+    this.addMovement({ variantId: old.variantId, serialId: old.id, type: 'customer_return_in', quantity: 1, unitCost: null, reason: 'Repris en échange sous garantie', reference: t.reference, source: 'service_tickets' })
+    this.addMovement({ variantId: old.variantId, serialId: old.id, type: 'damaged_out', quantity: -1, unitCost: null, reason: `Défectueux, échangé sous garantie : ${note.trim()}`, reference: t.reference, source: 'service_tickets' })
+    old.status = 'damaged'
+    this.addMovement({ variantId: nw.variantId, serialId: nw.id, type: 'adjustment_out', quantity: -1, unitCost: cost, reason: `Remplacement sous garantie de l'IMEI ${oldId}`, reference: t.reference, source: 'service_tickets' })
+    nw.status = 'sold'
+    const w = (t.warrantyId ? this.db.warranties.find((x) => x.id === t.warrantyId) : null) ?? this.activeWarranty(old.id)
+    let warrantyNumber: string | null = null
+    let expires: string | null = null
+    if (w) {
+      warrantyNumber = this.nextRef('GAR')
+      const today = localDay(new Date())
+      expires = w.expiresAt.slice(0, 10) >= today ? w.expiresAt : today
+      const id = uid()
+      this.db.warranties.push({ ...w, id, number: warrantyNumber, serialId: nw.id, startsAt: today, expiresAt: expires, status: 'active', voidReason: undefined })
+      w.status = 'void'; w.voidReason = `Appareil échangé (${t.reference}) : garantie transférée sur l'IMEI ${newId} (${warrantyNumber})`
+      t.warrantyId = id
+    }
+    Object.assign(t, { ticketType: 'exchange', status: 'ready', replacementSerialId: nw.id, exchangedAt: when, cost: (t.cost ?? 0) + cost, updatedAt: when,
+      workDone: [t.workDone, `Échange sous garantie : remplacé par ${newName} — IMEI ${newId}`].filter(Boolean).join('\n') })
+    t.events.push({ status: 'ready', createdAt: when, createdBy: this.session!.userId,
+      note: `Échange sous garantie — ${note.trim()} — Remplacé par ${newName} (IMEI ${newId})${warrantyNumber ? ` — garantie ${warrantyNumber} jusqu'au ${new Date(expires!).toLocaleDateString('fr-FR')}` : ''}` })
+    this.logAudit('service.exchange', 'service_tickets', t.id, t.reference, [
+      { field: 'ancien_imei', old: null, new: oldId }, { field: 'nouvel_imei', old: null, new: newId }, { field: 'cout', old: null, new: cost }, { field: 'motif', old: null, new: note.trim() }])
+    this.save()
+    return delay({ warrantyNumber, cost })
   }
 
   async deliverServiceTicket(id: string, pay: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string, at?: string, asUser?: string) {
@@ -1583,7 +1640,7 @@ export class DemoApi implements Api {
       }),
       ...this.db.warranties.filter((w) => w.serialId === s.id).map((w) => ({ at: this.db.sales.find((x) => x.id === w.saleId)?.soldAt ?? w.startsAt,
         kind: 'warranty' as const, type: w.status, reference: w.number,
-        detail: `Garantie jusqu'au ${new Date(w.expiresAt).toLocaleDateString('fr-FR')}${w.status === 'void' ? ' — Vente annulée' : ''}` })),
+        detail: `Garantie jusqu'au ${new Date(w.expiresAt).toLocaleDateString('fr-FR')}${w.status === 'void' ? ` — ${w.voidReason ?? 'Vente annulée'}` : ''}` })),
       ...(this.can('service.view') ? this.db.tickets.filter((t) => t.serialNumberId === s.id).flatMap((t) => t.events.map((e) => ({
         at: e.createdAt, kind: 'service' as const, type: e.status, reference: t.reference, detail: e.note, ticketId: t.id, by: this.userName(e.createdBy) }))) : []),
     ].sort((a, b) => a.at.localeCompare(b.at))

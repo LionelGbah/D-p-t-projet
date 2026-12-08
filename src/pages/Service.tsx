@@ -1,4 +1,4 @@
-import { ArrowRight, Boxes, History, MessageCircle, PackageCheck, Plus, Printer, Search, ShieldCheck, ShieldOff, Wrench } from 'lucide-react'
+import { ArrowRight, ArrowRightLeft, Boxes, History, MessageCircle, PackageCheck, Plus, Printer, Search, ShieldCheck, ShieldOff, Wrench } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { A4View } from '../components/IdebaReceipt'
@@ -8,7 +8,7 @@ import { useApi, useAuth } from '../lib/auth'
 import { isOpen, nextSteps, stepAction, ticketStatusLabel, ticketStatusTone, ticketTypeLabel } from '../lib/care'
 import { date, dateTime, methodAccountType, money, movementLabel, paymentLabel, serialStatusLabel } from '../lib/format'
 import { waLink } from '../lib/offers'
-import type { DeviceEvent, DeviceSearchResult, MovementType, PaymentMethod, TicketStatus, TicketType } from '../lib/types'
+import type { DeviceEvent, DeviceSearchResult, MovementType, PaymentMethod, ServiceTicket, TicketStatus, TicketType } from '../lib/types'
 import { useAsync } from '../lib/useAsync'
 
 type Filter = 'open' | 'ready' | 'waiting_parts' | 'returned' | 'all'
@@ -254,6 +254,9 @@ function TicketModal({ id, onClose, onChanged, onHistory }: { id: string; onClos
                 <dt className="text-slate-500">Garantie</dt>
                 <dd>{d.underWarranty ? `Prise en charge${d.warrantyNumber ? ` (${d.warrantyNumber}${d.warrantyExpiresAt ? `, jusqu'au ${date(d.warrantyExpiresAt)}` : ''})` : ''}` : 'Hors garantie'}
                   {d.warrantyNote && <div className="text-xs text-slate-500">{d.warrantyNote}</div>}</dd>
+                {d.replacementSerialId && <><dt className="text-slate-500">Appareil remis</dt>
+                  <dd className="text-emerald-800">{d.replacementName}<span className="ml-2 font-mono text-xs">{d.replacementImei}</span>
+                    <button className="ml-2 inline-flex items-center gap-1 text-xs text-brand-700 hover:underline" onClick={() => onHistory(d.replacementSerialId!)}><History size={12} />Historique</button></dd></>}
                 <dt className="text-slate-500">Panne déclarée</dt><dd>{d.issue}</dd>
                 <dt className="text-slate-500">Accessoires</dt><dd>{d.accessories ?? '—'}</dd>
                 <dt className="text-slate-500">État à la réception</dt><dd>{d.deviceCondition ?? '—'}</dd>
@@ -266,7 +269,7 @@ function TicketModal({ id, onClose, onChanged, onHistory }: { id: string; onClos
               </dl>
             </Card>
 
-            {manage && open && (
+            {manage && open && !d.replacementSerialId && (
               <Card className="space-y-3 p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold"><Wrench size={16} />Mettre à jour le dossier</div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -299,6 +302,10 @@ function TicketModal({ id, onClose, onChanged, onHistory }: { id: string; onClos
                   )}
                 </div>
               </Card>
+            )}
+
+            {manage && d.underWarranty && d.serialNumberId && !d.replacementSerialId && ['diagnosing', 'waiting_parts', 'in_repair'].includes(d.status) && (
+              <ExchangeCard ticket={d} allowed={can('service.exchange')} otherModel={can('sales.discount.override')} onDone={() => { t.reload(); onChanged() }} />
             )}
 
             {manage && (d.status === 'ready' || d.status === 'rejected') && (
@@ -349,6 +356,88 @@ function TicketModal({ id, onClose, onChanged, onHistory }: { id: string; onClos
         </div>
       )}
     </Modal>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Échange sous garantie : l'appareil n'est pas réparable, on le remplace par un appareil du stock
+// ---------------------------------------------------------------------------
+function ExchangeCard({ ticket, allowed, otherModel, onDone }: { ticket: ServiceTicket; allowed: boolean; otherModel: boolean; onDone: () => void }) {
+  const api = useApi()
+  const [open, setOpen] = useState(false)
+  const same = useAsync(() => (open && ticket.variantId ? api.listSerials(ticket.variantId, true) : Promise.resolve([])), [api, open, ticket.variantId])
+  const [pick, setPick] = useState<{ id: string; label: string } | null>(null)
+  const [imei, setImei] = useState('')
+  const [found, setFound] = useState<DeviceSearchResult[] | null>(null)
+  const [note, setNote] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (!allowed) {
+    return (
+      <Card className="flex items-start gap-3 border-slate-200 p-4 text-sm text-slate-600">
+        <ArrowRightLeft size={16} className="mt-0.5 shrink-0 text-slate-400" />
+        <p>Appareil non réparable ? L'échange contre un appareil du stock est réservé au directeur (autorisation « Échanger un appareil sous garantie »).</p>
+      </Card>
+    )
+  }
+  const searchOther = async (e: React.FormEvent) => {
+    e.preventDefault(); setError(null)
+    try { setFound((await api.searchDevice(imei.trim())).filter((r) => r.status === 'available')) } catch (err) { setError((err as Error).message) }
+  }
+  const confirm = async () => {
+    if (!pick) return
+    setError(null); setBusy(true)
+    try { await api.exchangeServiceDevice(ticket.id, pick.id, note); onDone() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <Card className="space-y-3 border-amber-200 p-4">
+      <button className="flex w-full items-center gap-2 text-left text-sm font-semibold" onClick={() => setOpen(!open)}>
+        <ArrowRightLeft size={16} />Échanger l'appareil (non réparable)
+        <span className="ml-auto text-xs font-normal text-slate-500">{open ? 'Fermer' : 'Ouvrir'}</span>
+      </button>
+      {open && (
+        <>
+          <p className="text-sm text-slate-600">L'appareil choisi sort du stock et est remis au client ; l'appareil défectueux est repris et mis à l'écart.
+            La garantie est transférée sur le nouvel IMEI jusqu'au <b>{ticket.warrantyExpiresAt ? date(ticket.warrantyExpiresAt) : '—'}</b>. Le coût de l'appareil est porté au compte de résultat.</p>
+          <div>
+            <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Appareils identiques disponibles — {ticket.deviceName}</div>
+            {same.loading ? <Spinner /> : !same.data?.length ? <p className="text-sm text-amber-700">Aucun appareil identique en stock.</p> : (
+              <div className="flex flex-wrap gap-2">
+                {same.data.map((s) => {
+                  const label = `${ticket.deviceName} — ${s.imei1 ?? s.serialNumber}`
+                  return (
+                    <button key={s.id} onClick={() => setPick({ id: s.id, label })}
+                      className={cx('rounded-lg border px-3 py-1.5 font-mono text-xs', pick?.id === s.id ? 'border-brand-600 bg-brand-50 text-brand-800' : 'border-slate-200 hover:border-brand-300')}>
+                      {s.imei1 ?? s.serialNumber}</button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+          {otherModel && (
+            <div>
+              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Autre modèle (directeur)</div>
+              <form onSubmit={searchOther} className="flex gap-2">
+                <Input placeholder="IMEI de l'appareil de remplacement" value={imei} onChange={(e) => setImei(e.target.value)} />
+                <Button variant="secondary" disabled={!imei.trim()}><Search size={16} />Chercher</Button>
+              </form>
+              {found && (found.length === 0 ? <p className="mt-2 text-sm text-slate-500">Aucun appareil disponible avec cet IMEI.</p> : found.map((r) => {
+                const label = `${[r.productName, r.storage, r.color].filter(Boolean).join(' ')} — ${r.imei1 ?? r.serialNumber}`
+                return <button key={r.serialNumberId} onClick={() => setPick({ id: r.serialNumberId, label })}
+                  className={cx('mt-2 block w-full rounded-lg border px-3 py-2 text-left text-sm', pick?.id === r.serialNumberId ? 'border-brand-600 bg-brand-50' : 'border-slate-200 hover:border-brand-300')}>{label}</button>
+              }))}
+            </div>
+          )}
+          <Field label="Motif de l'échange *"><Input value={note} placeholder="Ex. carte mère hors service, pièce introuvable" onChange={(e) => setNote(e.target.value)} /></Field>
+          {pick && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Remis au client : <b>{pick.label}</b></p>}
+          <ErrorBox message={error} />
+          <div className="flex justify-end">
+            <Button disabled={busy || !pick || !note.trim()} onClick={confirm}><ArrowRightLeft size={16} />Confirmer l'échange</Button>
+          </div>
+        </>
+      )}
+    </Card>
   )
 }
 

@@ -43,6 +43,12 @@ Application web responsive (ordinateur, tablette, smartphone) installable en PWA
 |---|---|---|
 | ![SAV](docs/captures/p4-1-sav.png) | ![Dossier](docs/captures/p4-2-dossier.png) | ![Historique](docs/captures/p4-3-historique.png) |
 
+**Échange sous garantie** : quand un appareil sous garantie n'est pas réparable, le directeur (autorisation « Échanger un appareil sous garantie ») choisit un appareil identique en stock — ou un autre modèle par son IMEI. L'appareil remis sort du stock, l'appareil défectueux est repris et mis à l'écart, la garantie suit le nouvel IMEI jusqu'à la même date, et le coût apparaît au compte de résultat.
+
+| Choix de l'appareil de remplacement | Fiche de restitution |
+|---|---|
+| ![Échange](docs/captures/p4-4-echange.png) | ![Restitution](docs/captures/p4-5-echange-fiche.png) |
+
 ### Phase 5 — commandes et livraisons
 
 | Commandes | Suivi et encaissement à la livraison | Saisie d'une commande WhatsApp |
@@ -108,7 +114,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **231 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres, 16 pour les imports CSV, 9 pour le cachet) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **245 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres, 16 pour les imports CSV, 9 pour le cachet, 14 pour l'échange sous garantie) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).
@@ -122,7 +128,8 @@ SAV : garantie détectée par l'IMEI, intervention sous garantie jamais facturé
 commandes : client ou contact obligatoire, adresse exigée hors retrait boutique, stock et IMEI réservés à la confirmation puis libérés à l'annulation, livreur obligatoire, historique complet, encaissement limité au total, import Shopify idempotent et réservé au serveur, article inconnu à associer avant confirmation ;
 équipe et paramètres : un objectif par vendeur et par mois, commission = taux × marge, rapports cohérents (jour = canal = vendeur = total, produits = catégories, stock au coût), marges masquées sans `reports.finance`, plafond de remise borné, règles de garantie bornées, rôle Directeur non modifiable, dernier administrateur protégé, changements de droits et de commission tracés avec auteur et anciennes valeurs, journal d'audit non supprimable et cloisonné par organisation ;
 imports CSV : vérification sans écriture, import tout ou rien, SKU et IMEI en double refusés, quantité cohérente avec les IMEI, coût obligatoire pour le stock d'ouverture, clients déjà connus ignorés ;
-cachet et signature : dépôt réservé aux paramètres, PNG/JPEG/WebP uniquement et taille bornée, lisible par toute l'organisation et invisible des autres, journal sans copie de l'image.
+cachet et signature : dépôt réservé aux paramètres, PNG/JPEG/WebP uniquement et taille bornée, lisible par toute l'organisation et invisible des autres, journal sans copie de l'image ;
+échange sous garantie : réservé à `service.exchange`, uniquement en diagnostic ou réparation et sous garantie, remplacement disponible en stock, stock et IMEI à jour, garantie transférée à la même échéance, coût déduit du résultat net, dossier ensuite verrouillé jusqu'à la restitution, tracé dans l'historique et l'audit.
 La CI GitHub (`.github/workflows/ci.yml`) les rejoue à chaque push.
 
 ## Structure

@@ -97,6 +97,7 @@ Le référent coche, date et signe. En cas d'échec, une ligne est ouverte dans 
 | D5 | Modifier une règle de garantie. | Seules les ventes suivantes sont concernées. | ☐ |
 | D6 | Exporter les rapports en CSV et les ouvrir dans Excel. | Accents corrects et colonnes séparées. | ☐ |
 | D7 | Restauration de sauvegarde (avant l'essai, voir la mise en service). | Restauration réussie, date consignée. | ☐ |
+| D8 | Échanger sous garantie un appareil non réparable (dossier SAV en diagnostic ou en réparation), avec motif. | L'appareil de remplacement sort du stock, l'ancien IMEI passe « endommagé », la garantie suit le nouvel IMEI jusqu'à la même date ; le coût apparaît au compte de résultat (« Échanges sous garantie ») ; le responsable commercial ne peut pas le faire seul. | ☐ |
 
 ## 4. Critères d'acceptation
 
@@ -133,9 +134,6 @@ Consignez chaque anomalie dès qu'elle survient. Le référent la classe le soir
 
 ## 6. Limites connues à l'entrée en essai
 
-- **Échange d'un appareil sous garantie** : le remplacement n'est pas encore automatisé dans le stock.
-  - Procédure : clôturez le dossier SAV, puis enregistrez la sortie de l'appareil de remplacement par une régularisation de stock justifiée (« échange garantie SAV-… »).
-  - Notez le nouvel IMEI dans le dossier.
 - **Créances antérieures au démarrage** : elles ne sont pas reprises automatiquement (voir la section 9 de la mise en service).
 - **Shopify** :
   - le statut « expédiée » n'est pas encore renvoyé à Shopify ; marquez la commande comme traitée dans Shopify ;

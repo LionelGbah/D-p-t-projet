@@ -94,6 +94,8 @@ export interface Api {
   createServiceTicket(input: NewServiceTicketInput): Promise<{ ticketId: string; reference: string; underWarranty: boolean }>
   updateServiceTicket(id: string, input: UpdateServiceTicketInput): Promise<void>
   /** Restitue l'appareil ; encaisse le montant facturé s'il y en a un */
+  /** Échange sous garantie : remplace l'appareil déposé par un appareil du stock (autorisation service.exchange) */
+  exchangeServiceDevice(ticketId: string, replacementSerialId: string, note: string): Promise<{ warrantyNumber: string | null; cost: number }>
   deliverServiceTicket(id: string, payment: { method: PaymentMethod; accountId: string; amount: number } | null, note?: string): Promise<{ incomeReference: string | null }>
   deviceHistory(serialNumberId: string): Promise<DeviceHistory>
 

@@ -245,6 +245,10 @@ export class DemoApi implements Api {
     if (type === 'damaged' && delta > 0) throw new BusinessError('Un produit endommagé est une sortie')
     if (p.isSerialized) {
       if (!serialId || Math.abs(delta) !== 1) throw new BusinessError('Produit sérialisé : régularisation unitaire avec IMEI obligatoire')
+      const s = this.db.serials.find((x) => x.id === serialId && x.variantId === variantId)
+      if (!s) throw new BusinessError('Cet IMEI ne correspond pas à ce produit')
+      if (delta < 0 && s.status !== 'available') throw new BusinessError(`Cet appareil n'est pas en stock disponible (statut : ${s.status}) : régularisation impossible`)
+      if (delta > 0 && s.status !== 'returned' && s.status !== 'damaged') throw new BusinessError(`Cet appareil n'est pas sorti du stock (statut : ${s.status}) : régularisation impossible`)
     }
     const ref = this.nextRef('REG')
     this.addMovement({ variantId, serialId: serialId ?? null, quantity: delta, unitCost: null, reason, reference: ref,

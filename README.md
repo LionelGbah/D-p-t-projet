@@ -114,7 +114,7 @@ Ouvrez http://localhost:5173, puis choisissez un profil (Directeur, Caissier…)
 ./scripts/db-test.sh
 ```
 
-Applique toutes les migrations sur un PostgreSQL vierge puis exécute **245 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres, 16 pour les imports CSV, 9 pour le cachet, 14 pour l'échange sous garantie) couvrant les scénarios obligatoires du §8 :
+Applique toutes les migrations sur un PostgreSQL vierge puis exécute **250 contrôles automatiques** (43 pour les scénarios du §8, 17 pour les achats, 37 pour les finances et le CRM, 12 pour les pro forma, 30 pour le SAV, 29 pour les commandes, 38 pour l'équipe, les rapports et les paramètres, 16 pour les imports CSV, 9 pour le cachet, 14 pour l'échange sous garantie, 5 pour la régularisation des IMEI) couvrant les scénarios obligatoires du §8 :
 création produit, entrée de stock avec IMEI, vente, baisse du stock, marge sur coût réel, encaissement, reçu, client, garantie,
 dépense, rapport financier, permissions d'un caissier, annulation de vente — plus survente impossible, IMEI en double refusé,
 mouvements non modifiables, coûts invisibles pour un caissier, isolation entre organisations, et les décisions de la direction (garantie, remises, commissions).

@@ -28,7 +28,7 @@ npx supabase link --project-ref <reference-du-projet>
 npx supabase db push
 ```
 
-Les 16 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
+Les 17 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
 
 - le schéma et les fonctions métier ;
 - la sécurité par ligne (RLS) ;
@@ -41,7 +41,7 @@ Avant chaque mise à jour de la base de production, vérifiez les migrations en 
 ./scripts/db-test.sh
 ```
 
-Ce script rejoue les 245 contrôles sur une base vierge.
+Ce script rejoue les 250 contrôles sur une base vierge.
 
 ## 3. Authentification
 

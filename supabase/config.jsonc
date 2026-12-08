@@ -1,0 +1,20 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  // Configuration Supabase d'IDEBA OS (CLI). Les réglages du projet hébergé (authentification,
+  // URL du site, SMTP) se font dans le tableau de bord : voir docs/MISE-EN-SERVICE.md.
+  "project_id": "ideba-os",
+
+  "api": {
+    // Comme sur Supabase hébergé : les tables créées par les migrations sont accessibles
+    // aux rôles de l'API, la sécurité reposant sur la RLS et les droits accordés par les migrations.
+    "auto_expose_new_tables": true
+  },
+
+  "functions": {
+    // Appelée par Shopify (sans utilisateur connecté) : l'authenticité est vérifiée par la signature HMAC.
+    "shopify-webhook": { "verify_jwt": false },
+    // Vérifient elles-mêmes le jeton de l'utilisateur et ses autorisations.
+    "invite-employee": { "verify_jwt": true },
+    "shopify-sync": { "verify_jwt": true }
+  }
+}

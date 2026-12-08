@@ -16,6 +16,8 @@ Comptez une demi-journée pour la partie technique (étapes 1 à 7), puis une jo
 
 ## 2. Base de données
 
+Toutes les commandes se lancent depuis le dossier du projet (`git clone` du dépôt, branche `main`), sur un ordinateur avec Node.js 20 ou plus. Le fichier `supabase/config.jsonc` du dépôt contient déjà la configuration nécessaire.
+
 ```bash
 npx supabase login
 ```
@@ -28,12 +30,16 @@ npx supabase link --project-ref <reference-du-projet>
 npx supabase db push
 ```
 
-Les 17 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
+`link` demande le mot de passe de la base, choisi à la création du projet. `db push` affiche la liste des migrations et demande une confirmation.
+
+Les 18 migrations de `supabase/migrations/` s'appliquent dans l'ordre. Elles créent :
 
 - le schéma et les fonctions métier ;
 - la sécurité par ligne (RLS) ;
 - les autorisations ;
 - l'espace de stockage `justificatifs` (photos de factures de dépenses).
+
+La première migration fixe explicitement les droits des rôles de l'API : le schéma ne dépend donc pas du réglage « exposition automatique des nouvelles tables » du projet.
 
 Avant chaque mise à jour de la base de production, vérifiez les migrations en local avec :
 
@@ -85,16 +91,18 @@ Dans **Authentication → Emails → SMTP Settings**, configurez un serveur d'en
 ## 5. Edge Functions
 
 ```bash
-npx supabase functions deploy invite-employee
+npx supabase functions deploy invite-employee --use-api
 ```
 
 ```bash
-npx supabase functions deploy shopify-sync
+npx supabase functions deploy shopify-sync --use-api
 ```
 
 ```bash
-npx supabase functions deploy shopify-webhook --no-verify-jwt
+npx supabase functions deploy shopify-webhook --use-api --no-verify-jwt
 ```
+
+`--use-api` prépare les fonctions sur les serveurs de Supabase : Docker n'est pas nécessaire sur votre ordinateur.
 
 - `invite-employee` et `shopify-sync` vérifient le jeton de l'utilisateur connecté et ses autorisations (`employees.manage`, `settings.manage`).
 - `shopify-webhook` est appelée par Shopify, sans utilisateur connecté. Elle n'accepte que les requêtes dont la signature HMAC est valide.
@@ -129,14 +137,17 @@ npx supabase functions deploy shopify-webhook --no-verify-jwt
    - passez une commande test sur le site : elle doit apparaître dans **Commandes & livraisons** ;
    - cliquez sur **Paramètres → Shopify → Publier les stocks** : les quantités disponibles (stock moins réservations) doivent apparaître dans Shopify.
 
-## 7. Application web
+## 7. Application web (Vercel)
 
-1. Copiez `.env.example` en `.env.production` sur l'hébergeur. Renseignez **uniquement** :
-   - `VITE_SUPABASE_URL` : l'URL du projet ;
+1. Sur [vercel.com](https://vercel.com), connectez-vous avec votre compte GitHub, puis **Add New → Project** et importez le dépôt `d-p-t-projet`.
+2. Vercel lit le fichier `vercel.json` du dépôt : construction `npm run build`, dossier `dist`, renvoi de toutes les adresses vers l'application. Ne changez rien à ces réglages.
+3. Dans **Environment Variables**, ajoutez **uniquement** :
+   - `VITE_SUPABASE_URL` : l'URL du projet (Supabase → **Project Settings → API**) ;
    - `VITE_SUPABASE_ANON_KEY` : la clé `anon` / publishable, jamais la clé `service_role`.
-2. Construisez l'application avec la commande `npm ci && npm run build` et publiez le dossier `dist/`.
-3. Configurez le « fallback » SPA : toute adresse inconnue doit renvoyer `index.html`. Sur Netlify, il s'agit du fichier `_redirects` ; sur Vercel, de `rewrites`.
-4. Ouvrez l'adresse, connectez-vous avec le compte du directeur, puis installez l'application sur chaque poste. Dans Chrome ou Edge, utilisez « Installer IDEBA OS » ; sur téléphone, « Ajouter à l'écran d'accueil ».
+4. Cliquez sur **Deploy**. Chaque fusion dans `main` republie ensuite l'application automatiquement.
+5. Notez l'adresse obtenue (`https://….vercel.app`). Pour une adresse propre comme `os.idebatech.com`, utilisez **Settings → Domains** dans Vercel, puis ajoutez l'enregistrement DNS indiqué chez le gestionnaire du domaine (Shopify → Paramètres → Domaines si le domaine y est géré).
+6. Reportez cette adresse dans Supabase (étape 3 : « Site URL » et « Redirect URLs »).
+7. Ouvrez l'adresse, connectez-vous avec le compte du directeur, puis installez l'application sur chaque poste. Dans Chrome ou Edge, utilisez « Installer IDEBA OS » ; sur téléphone, « Ajouter à l'écran d'accueil ».
 
 Une connexion internet est nécessaire pour enregistrer une opération. Le mode hors ligne affiche seulement l'interface. Prévoyez une connexion de secours (partage 4G) à la caisse.
 

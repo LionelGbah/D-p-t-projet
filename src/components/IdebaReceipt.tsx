@@ -333,7 +333,7 @@ function Epure({ d }: { d: DocModel }) {
         {d.conditions.map((c) => <p key={c} style={{ fontSize: 14, color: GREY, margin: 0 }}>{c}</p>)}
         {d.extra && <p style={{ fontSize: 12.5, color: GREY, margin: '6px 0 0' }}>{d.extra}</p>}
       </div>
-      <div style={{ padding: COMPANY.stamp ? '160px 51px 0' : '36px 51px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div style={{ padding: COMPANY.stamp ? '124px 51px 0' : '36px 51px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
           <div style={{ fontSize: 16.5, fontWeight: 700, color: NAVY }}>Signature du client</div>
           <div style={{ fontSize: 14, color: GREY, marginTop: 4 }}>Lu et approuvé</div>
@@ -344,7 +344,7 @@ function Epure({ d }: { d: DocModel }) {
         </div>
       </div>
 
-      <div style={{ flex: 1, minHeight: 90 }} />
+      <div style={{ flex: 1, minHeight: COMPANY.stamp ? 20 : 90 }} />
       <div style={{ margin: '0 51px', borderTop: '1.5px solid #dfe5ee', padding: '22px 0 40px', textAlign: 'center', fontSize: 18, color: BLUE }}>
         Merci pour votre confiance.
       </div>

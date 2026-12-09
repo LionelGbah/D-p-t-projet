@@ -7,15 +7,20 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "prebuild": "node scripts/copy-ocr-assets.mjs",
+    "predev": "node scripts/copy-ocr-assets.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "recharts": "^3.11.3"
+    "recharts": "^3.11.3",
+    "tesseract.js": "^7.0.0",
+    "zxing-wasm": "^3.1.8"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

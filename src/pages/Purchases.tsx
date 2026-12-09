@@ -1,3 +1,5 @@
+import { DeviceScanButton } from '../components/DeviceScan'
+import { appendScanLines } from '../lib/device-scan'
 import { PackageCheck, Plus, Search, Trash2, Wallet } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, StatTile, Table } from '../components/ui'
@@ -279,11 +281,12 @@ function ReceptionForm({ d, onCancel, onError, onDone }: { d: PurchaseDetail; on
         return (
           <div key={i.id} className="space-y-1.5">
             <div className="flex items-center justify-between text-sm"><span className="font-medium">{i.label}</span><span className={cx('text-xs', n > left ? 'text-red-600' : 'text-slate-500')}>{n} / {left} restant(s)</span></div>
-            {i.isSerialized ? (
+            {i.isSerialized ? (<>
+              <DeviceScanButton label="Photo de la boîte" onScan={(scan) => setImeis((x) => ({ ...x, [i.id]: appendScanLines(x[i.id] ?? '', scan) }))} />
               <textarea rows={Math.min(Math.max(left, 2), 6)} value={imeis[i.id] ?? ''} onChange={(e) => setImeis((x) => ({ ...x, [i.id]: e.target.value }))}
                 placeholder="Un IMEI par ligne (double SIM : « IMEI1 IMEI2 »)" aria-label={`IMEI reçus — ${i.label}`}
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100" />
-            ) : (
+            </>) : (
               <Input type="number" min={0} max={left} value={qty[i.id] ?? 0} onChange={(e) => setQty((x) => ({ ...x, [i.id]: Number(e.target.value) }))} aria-label={`Quantité reçue — ${i.label}`} />
             )}
           </div>

@@ -1,4 +1,6 @@
 import { ArrowDownToLine, SlidersHorizontal } from 'lucide-react'
+import { DeviceScanButton } from '../components/DeviceScan'
+import { appendScanLines, matchVariant, type DeviceScan } from '../lib/device-scan'
 import { useMemo, useState } from 'react'
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table } from '../components/ui'
 import { useApi, useAuth } from '../lib/auth'
@@ -83,7 +85,22 @@ export function StockEntryModal({ variant, variants = [], onClose, onDone }: { v
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
+  const [scanNote, setScanNote] = useState<string | null>(null)
   const lines = imeis.split('\n').map((l) => l.trim()).filter(Boolean)
+
+  const onScan = (scan: DeviceScan) => {
+    setImeis((cur) => appendScanLines(cur, scan))
+    setScanNote(null)
+    if (!variant && !variantId) {
+      const m = matchVariant(scan, variants)
+      if (m) {
+        setVariantId(m.variantId)
+        if (scan.color && m.color && scan.color.toLowerCase() !== m.color.toLowerCase())
+          setScanNote(`Couleur lue sur la photo : ${scan.color}. Le produit choisi est en ${m.color} : vérifiez avant de valider.`)
+      }
+      else if (scan.model) setScanNote(`« ${[scan.model, scan.storage, scan.color].filter(Boolean).join(' · ')} » n'existe pas encore dans le catalogue : choisissez le produit, ou créez-le dans Produits.`)
+    }
+  }
   const serials = lines.map((l) => {
     const parts = l.split(/[\s,;]+/)
     return /^\d{15}$/.test(parts[0]) ? { imei1: parts[0], imei2: parts[1] } : { serialNumber: parts[0] }
@@ -101,8 +118,10 @@ export function StockEntryModal({ variant, variants = [], onClose, onDone }: { v
       <form onSubmit={submit} className="space-y-4">
         {variant ? <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm font-medium">{variantLabel(variant)}</div>
           : <Field label="Produit"><VariantPicker variants={variants} value={variantId} onChange={setVariantId} /></Field>}
+        {(!v || v.isSerialized) && <DeviceScanButton onScan={onScan} />}
+        {scanNote && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{scanNote}</p>}
         {v?.isSerialized ? (
-          <Field label={`IMEI / numéros de série — ${serials.length} appareil(s)`} hint="Un appareil par ligne. Pour un double SIM : « IMEI1 IMEI2 ». Le scanner peut être utilisé directement.">
+          <Field label={`IMEI / numéros de série — ${serials.length} appareil(s)`} hint="Un appareil par ligne. Pour un double SIM : « IMEI1 IMEI2 ». Photo, douchette ou saisie à la main.">
             <textarea required rows={5} value={imeis} onChange={(e) => setImeis(e.target.value)}
               className="w-full rounded-xl border border-slate-200 px-3 py-2.5 font-mono text-sm outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100"
               placeholder={'356789012345678 356789012345679\n356789012345680'} />

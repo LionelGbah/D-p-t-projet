@@ -9,6 +9,8 @@ import type { VariantStock } from './types'
 
 export interface DeviceScan {
   imeis: string[]
+  /** IMEI lus juste après une étiquette « IMEI2 » : toujours rangés en second */
+  secondary?: string[]
   serialNumber: string | null
   model: string | null
   storage: string | null
@@ -30,11 +32,11 @@ export function isValidImei(s: string) {
 }
 
 const COLORS: [RegExp, string][] = [
-  [/natural titanium|titane naturel/i, 'Titane naturel'],
-  [/black titanium|titane noir/i, 'Titane noir'],
-  [/white titanium|titane blanc/i, 'Titane blanc'],
-  [/blue titanium|titane bleu/i, 'Titane bleu'],
-  [/desert titanium|titane d[ée]sert/i, 'Titane désert'],
+  [/natural\s*titan|titane\s*naturel/i, 'Titane naturel'],
+  [/black\s*titan|titane\s*noir/i, 'Titane noir'],
+  [/white\s*titan|titane\s*blanc/i, 'Titane blanc'],
+  [/blue\s*titan|titane\s*bleu/i, 'Titane bleu'],
+  [/desert\s*titan|titane\s*d[ée]sert/i, 'Titane désert'],
   [/deep purple|violet intense/i, 'Violet intense'],
   [/space gr[ae]y|gris sid[ée]ral/i, 'Gris sidéral'],
   [/sierra blue|bleu alpin/i, 'Bleu alpin'],
@@ -91,14 +93,26 @@ export function parseDeviceText(text: string, barcodes: string[] = []): DeviceSc
 
   const color = COLORS.find(([re]) => re.test(text))?.[1] ?? null
 
-  return { imeis, serialNumber, model: model?.replace(/\s+/g, ' ').trim() ?? null, storage, color, productBarcode }
+  // « IMEI2 35… » : repérer quel numéro suit l'étiquette du 2e IMEI
+  const secondary = imeis.filter((im) => {
+    const at = digits.search(new RegExp(im.split('').join('[ \\t-]?')))
+    return at > 0 && /IME\S?\s*[2Z]\W{0,3}$/i.test(digits.slice(Math.max(0, at - 12), at))
+  })
+  for (const b of barcodes.map((x) => x.trim())) if (/^IMEI2:?/i.test(b)) secondary.push(b.replace(/\D/g, ''))
+  imeis.sort((a, b) => Number(secondary.includes(a)) - Number(secondary.includes(b)))
+  return { imeis, secondary, serialNumber, model: model?.replace(/\s+/g, ' ').trim() ?? null, storage, color, productBarcode }
 }
 
 /** Fusionne les lectures de plusieurs photos d'un même appareil. */
 export function mergeScans(scans: DeviceScan[]): DeviceScan {
+  const secondary = [...new Set(scans.flatMap((s) => s.secondary ?? []))]
   const imeis = [...new Set(scans.flatMap((s) => s.imeis))]
+    .sort((a, b) => Number(secondary.includes(a)) - Number(secondary.includes(b)))
   const pick = <K extends keyof DeviceScan>(k: K) => scans.map((s) => s[k]).find(Boolean) ?? null
-  return { imeis, serialNumber: pick('serialNumber') as string | null, model: pick('model') as string | null,
+  const serials = scans.map((s) => s.serialNumber).filter(Boolean) as string[]
+  // L'OCR coupe parfois le dernier caractère : on garde la lecture la plus longue
+  const serialNumber = serials.sort((a, b) => b.length - a.length)[0] ?? null
+  return { imeis, secondary, serialNumber, model: pick('model') as string | null,
     storage: pick('storage') as string | null, color: pick('color') as string | null, productBarcode: pick('productBarcode') as string | null }
 }
 
@@ -142,15 +156,21 @@ export function appendScanLines(current: string, scan: DeviceScan) {
   return [...existing, ...fresh].join('\n')
 }
 
-async function toCanvas(file: Blob, maxSide = 2000) {
-  const bmp = await createImageBitmap(file)
-  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height))
+/**
+ * Prépare la photo : texte à une taille confortable pour l'OCR (grand côté ≈ 2400 px,
+ * on agrandit les petites photos), gris contrasté, et redressée de `angle` degrés.
+ */
+function toCanvas(bmp: ImageBitmap, angle = 0, side = 2400) {
+  const k = side / Math.max(bmp.width, bmp.height)
+  const w = Math.round(bmp.width * k), h = Math.round(bmp.height * k)
   const c = document.createElement('canvas')
-  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k)
+  c.width = w; c.height = h
   const ctx = c.getContext('2d')!
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h)
   ctx.filter = 'grayscale(1) contrast(1.3)'
-  ctx.drawImage(bmp, 0, 0, c.width, c.height)
-  bmp.close()
+  ctx.imageSmoothingQuality = 'high'
+  ctx.translate(w / 2, h / 2); ctx.rotate((angle * Math.PI) / 180)
+  ctx.drawImage(bmp, -w / 2, -h / 2, w, h)
   return c
 }
 
@@ -162,27 +182,53 @@ function getOcr() {
   return ocrWorker
 }
 
-async function readBarcodesFrom(file: Blob): Promise<string[]> {
+async function readBarcodesFrom(img: Blob | ImageData): Promise<string[]> {
   const [{ readBarcodes, prepareZXingModule }, { default: wasmUrl }] = await Promise.all([
     import('zxing-wasm/reader'), import('zxing-wasm/reader/zxing_reader.wasm?url'),
   ])
   prepareZXingModule({ overrides: { locateFile: (p: string) => (p.endsWith('.wasm') ? wasmUrl : p) } })
-  const res = await readBarcodes(file, { tryHarder: true, maxNumberOfSymbols: 12,
+  const res = await readBarcodes(img, { tryHarder: true, tryRotate: true, maxNumberOfSymbols: 12,
     formats: ['Code128', 'Code39', 'EAN13', 'UPCA', 'DataMatrix', 'QRCode'] })
   return res.filter((r) => r.isValid).map((r) => r.text)
+}
+
+/** Une photo prise à la main est rarement droite : on essaie quelques angles jusqu'à trouver un IMEI. */
+// Essais successifs : mode « texte dispersé » (11), adapté aux étiquettes pleines de codes-barres,
+// puis mode « colonnes » (4) ; et, si la photo est penchée, quelques angles de redressement.
+const TRIES: [psm: string, angle: number][] = [['11', 0], ['4', 0], ['11', 2], ['11', -2], ['4', 2], ['4', -2], ['11', 4], ['11', -4], ['11', 7], ['11', -7]]
+const firstHit = (tries: DeviceScan[]) => tries.findIndex((t) => t.imeis.length)
+
+async function scanOne(file: Blob, step: (msg: string) => void): Promise<DeviceScan> {
+  const bmp = await createImageBitmap(file)
+  try {
+    step('Lecture des codes-barres…')
+    const barcodes = await readBarcodesFrom(file).catch(() => [] as string[])
+    const worker = await getOcr()
+    const tries: DeviceScan[] = []
+    for (const [i, [psm, angle]] of TRIES.entries()) {
+      step(i === 0 ? 'Lecture du texte…' : `Lecture approfondie (${i}/${TRIES.length - 1})…`)
+      await worker.setParameters({ tessedit_pageseg_mode: psm as never })
+      const canvas = toCanvas(bmp, angle)
+      const extra = i > 0 && barcodes.length === 0
+        ? await readBarcodesFrom(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)).catch(() => [] as string[])
+        : []
+      const { data } = await worker.recognize(canvas)
+      const scan = parseDeviceText(data.text, [...barcodes, ...extra])
+      tries.push(scan)
+      const m = mergeScans(tries)
+      // Arrêt dès que l'essentiel est lu ; sinon (2e IMEI, modèle) au plus deux essais de plus
+      if ((m.imeis.length >= 2 && m.model) || (m.imeis.length && tries.length - firstHit(tries) > 2)) break
+    }
+    return mergeScans(tries)
+  } finally { bmp.close() }
 }
 
 /** Lit une ou plusieurs photos d'un même appareil. */
 export async function scanDevicePhotos(files: Blob[], onStep?: (msg: string) => void): Promise<DeviceScan> {
   const scans: DeviceScan[] = []
   for (const [i, f] of files.entries()) {
-    const n = files.length > 1 ? ` (${i + 1}/${files.length})` : ''
-    onStep?.(`Lecture des codes-barres${n}…`)
-    const barcodes = await readBarcodesFrom(f).catch(() => [] as string[])
-    onStep?.(`Lecture du texte${n}…`)
-    const worker = await getOcr()
-    const { data } = await worker.recognize(await toCanvas(f))
-    scans.push(parseDeviceText(data.text, barcodes))
+    const n = files.length > 1 ? `Photo ${i + 1}/${files.length} — ` : ''
+    scans.push(await scanOne(f, (m) => onStep?.(n + m)))
   }
   return mergeScans(scans)
 }

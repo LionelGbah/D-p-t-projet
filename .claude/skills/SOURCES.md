@@ -13,5 +13,13 @@
 | stop-slop | https://github.com/hardikpandya/stop-slop | 8da1f030185bdfe8471220585162991eaeb970e9 | MIT |
 | video-lens | https://github.com/kar2phi/video-lens | f7e56e5138e1e28fb2d7ddbe6fd279f59b27ef43 | MIT |
 | video-use | https://github.com/browser-use/video-use | 43cfc566833548093455c9d4a46bd69913b7e552 | MIT |
+| openverse-sfx | https://github.com/Varnan-Tech/opendirectory | caac7cda5621e289591e4e74b400e66ac72ad25b | MIT |
+| earshot, real-sound | https://github.com/Leonxlnx/earshot | 613c86743cc912c1dbbbf7a8c54ac472184b5b05 | MIT |
+| real-sfx | https://github.com/Clipwing/skills | edbefcbc3474869e6cc1e8a7ca583b0efd0dab7e | MIT (README) ; sons uisfx CC0 |
 
 Modifications : dossiers `evals/` retirés ; dans `studio-script`, ligne `allowed-tools` retirée (elle pré-autorisait des commandes Perl arbitraires). Même ligne retirée dans `video-lens` (tout Bash) et `agent-browser` (toute navigation).
+
+`real-sfx/vendor/node_modules/uisfx` (936 sons) est suivi par git malgré le `.gitignore` de la racine : ne pas le retirer, la skill en dépend.
+
+`earshot` et `real-sound` ont besoin de l'outil Python (celui de PyPI porte le même nom mais est un autre projet) :
+`pip install "earshot[listen,measure,images] @ git+https://github.com/Leonxlnx/earshot@613c86743cc912c1dbbbf7a8c54ac472184b5b05"`
